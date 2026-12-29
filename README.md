@@ -35,7 +35,10 @@
    - `DASHBOARDS_REPOS` — подмножество `RELEASE_REPOS` для вкладок Dashboards;
    - `VERSION_TRACKING_REPO` — репозиторий, по релизам которого определяются последние версии веток;
    - `INITIAL_BRANCH_VERSIONS` — начальные значения последних версий веток (`2:2.19.9,3:3.10.1`);
-   - `MAX_ISSUES_PER_TAB` — максимальное число записей на вкладку (по умолчанию 25).
+   - `MAX_ISSUES_PER_TAB` — максимальное число записей на вкладку (по умолчанию 25);
+   - `MAX_WORKERS` — параллельность HTTP-запросов (по умолчанию 8);
+   - `TRANSLATE_WORKERS` — потоки перевода (по умолчанию 4);
+   - `REQUEST_TIMEOUT` — таймаут запросов к GitHub API в секундах (по умолчанию 15).
 
    Если `.env` отсутствует или переменная не задана, используются значения по умолчанию. Переменные окружения, заданные в системе, имеют приоритет над `.env`.
 
@@ -43,6 +46,17 @@
    ```bash
    poetry run python generate_report.py
    ```
+
+## Структура проекта
+- `generate_report.py` — точка входа (`opensearch_report.cli.main`).
+- `config.py` — загрузка `.env`/окружения в `Settings` и валидация.
+- `opensearch_report/models.py` — доменные модели и DTO.
+- `opensearch_report/github_client.py` — клиент GitHub API (пагинация, ретраи, rate limit).
+- `opensearch_report/translator.py` — потокобезопасный переводчик с кэшем и троттлингом.
+- `opensearch_report/report_service.py` — бизнес-логика сбора и подготовки данных.
+- `opensearch_report/excel_exporter.py`, `pdf_exporter.py` — экспорт в Excel/PDF.
+- `opensearch_report/errors.py` — иерархия доменных ошибок.
+- `templates/report_template.html` — HTML-шаблон PDF.
 
 ## Тесты и линтер
 ```bash

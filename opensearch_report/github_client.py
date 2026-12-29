@@ -1,0 +1,231 @@
+"""Клиент GitHub REST API: сетевые вызовы, ретраи и разбор ответов в DTO."""
+
+import logging
+import threading
+import time
+from collections.abc import Callable, Mapping
+from typing import cast
+
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+from opensearch_report.errors import GitHubApiError
+from opensearch_report.models import RawAdvisory, RawIssue, RawRelease
+
+logger = logging.getLogger(__name__)
+
+GITHUB_API = "https://api.github.com"
+DEFAULT_PER_PAGE = 100
+DEFAULT_MAX_PAGES = 10
+RATE_LIMIT_MAX_WAIT_SECONDS = 60.0
+
+
+def _as_mapping(value: object) -> Mapping[str, object]:
+    return cast(Mapping[str, object], value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _as_str(data: Mapping[str, object], key: str, default: str = "") -> str:
+    value = data.get(key)
+    return value if isinstance(value, str) else default
+
+
+def _as_int(data: Mapping[str, object], key: str, default: int = 0) -> int:
+    value = data.get(key)
+    return value if isinstance(value, int) else default
+
+
+def _as_bool(data: Mapping[str, object], key: str) -> bool:
+    return bool(data.get(key))
+
+
+def _parse_json_list(response: requests.Response) -> list[Mapping[str, object]]:
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise GitHubApiError(f"Некорректный JSON от GitHub API: {exc}") from exc
+    if not isinstance(data, list):
+        raise GitHubApiError("Ожидался JSON-массив от GitHub API")
+    return [_as_mapping(item) for item in data if isinstance(item, dict)]
+
+
+class GitHubClient:
+    """Потокобезопасный клиент GitHub API с thread-local сессиями и ретраями."""
+
+    def __init__(
+        self,
+        token: str,
+        timeout: int = 15,
+        session_factory: Callable[[], requests.Session] | None = None,
+        sleep_func: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._token = token
+        self._timeout = timeout
+        self._session_factory = session_factory or requests.Session
+        self._sleep = sleep_func
+        self._session_local = threading.local()
+        self._warn_lock = threading.Lock()
+        self._is_low_limit_warned = False
+
+    def _get_session(self) -> requests.Session:
+        session = getattr(self._session_local, "session", None)
+        if session is None:
+            session = self._session_factory()
+            headers = {"Accept": "application/vnd.github+json"}
+            if self._token:
+                headers["Authorization"] = f"Bearer {self._token}"
+            session.headers.update(headers)
+            retry = Retry(
+                total=3,
+                backoff_factor=1,
+                status_forcelist=(429, 500, 502, 503, 504),
+                allowed_methods=frozenset(["GET"]),
+                respect_retry_after_header=True,
+            )
+            adapter = HTTPAdapter(max_retries=retry)
+            session.mount("https://", adapter)
+            session.mount("http://", adapter)
+            self._session_local.session = session
+        return session
+
+    @staticmethod
+    def _is_rate_limited(response: requests.Response) -> bool:
+        if "Retry-After" in response.headers:
+            return True
+        return response.headers.get("X-RateLimit-Remaining") == "0"
+
+    def _rate_limit_wait(self, response: requests.Response) -> float:
+        retry_after = response.headers.get("Retry-After")
+        if retry_after is not None:
+            try:
+                return max(1.0, min(float(retry_after), RATE_LIMIT_MAX_WAIT_SECONDS))
+            except ValueError:
+                pass
+        reset = response.headers.get("X-RateLimit-Reset")
+        if reset is not None:
+            try:
+                wait = float(reset) - time.time()
+                return max(1.0, min(wait, RATE_LIMIT_MAX_WAIT_SECONDS))
+            except ValueError:
+                pass
+        return 1.0
+
+    def _warn_if_low_limit(self, response: requests.Response) -> None:
+        remaining = response.headers.get("X-RateLimit-Remaining")
+        if remaining is None or not remaining.isdigit() or int(remaining) > 1:
+            return
+        with self._warn_lock:
+            if self._is_low_limit_warned:
+                return
+            self._is_low_limit_warned = True
+        logger.warning(
+            "Лимит GitHub API почти исчерпан (осталось %s, reset=%s). Задайте GITHUB_TOKEN.",
+            remaining,
+            response.headers.get("X-RateLimit-Reset", "?"),
+        )
+
+    def _request(self, url: str, params: Mapping[str, object] | None = None) -> requests.Response:
+        session = self._get_session()
+        query = dict(params) if params else None
+        response = session.get(url, params=query, timeout=self._timeout)
+        if response.status_code == 403 and self._is_rate_limited(response):
+            wait_seconds = self._rate_limit_wait(response)
+            logger.warning("GitHub API rate limit: пауза %.1f с перед повтором", wait_seconds)
+            self._sleep(wait_seconds)
+            response = session.get(url, params=query, timeout=self._timeout)
+        self._warn_if_low_limit(response)
+        return response
+
+    def _get_list(
+        self,
+        url: str,
+        params: Mapping[str, object] | None = None,
+        per_page: int = DEFAULT_PER_PAGE,
+        max_pages: int = DEFAULT_MAX_PAGES,
+    ) -> list[Mapping[str, object]]:
+        results: list[Mapping[str, object]] = []
+        base_params = dict(params or {})
+        for page in range(1, max_pages + 1):
+            query = {**base_params, "per_page": per_page, "page": page}
+            response = self._request(url, query)
+            if response.status_code != 200:
+                raise GitHubApiError(f"GitHub API вернул HTTP {response.status_code} для {url}")
+            data = _parse_json_list(response)
+            if not data:
+                break
+            results.extend(data)
+            if len(data) < per_page:
+                break
+        return results
+
+    def list_releases(self, repo: str, per_page: int = 15) -> list[RawRelease]:
+        """Возвращает последние релизы репозитория (без drafts/prereleases)."""
+        url = f"{GITHUB_API}/repos/{repo}/releases"
+        response = self._request(url, {"per_page": per_page})
+        if response.status_code != 200:
+            raise GitHubApiError(f"GitHub API вернул HTTP {response.status_code} для {url}")
+        raw_items = _parse_json_list(response)
+        releases = []
+        for item in raw_items:
+            if _as_bool(item, "prerelease") or _as_bool(item, "draft"):
+                continue
+            releases.append(
+                RawRelease(
+                    tag=_as_str(item, "tag_name").lstrip("v"),
+                    published_at=_as_str(item, "published_at"),
+                    html_url=_as_str(item, "html_url"),
+                    body=_as_str(item, "body"),
+                )
+            )
+        return releases
+
+    def list_security_advisories(self, repo: str) -> list[RawAdvisory]:
+        """Возвращает все security advisories репозитория (с пагинацией)."""
+        url = f"{GITHUB_API}/repos/{repo}/security-advisories"
+        advisories = []
+        for item in self._get_list(url):
+            vulnerabilities = _as_list(item.get("vulnerabilities"))
+            first_vuln = _as_mapping(vulnerabilities[0]) if vulnerabilities else {}
+            patched = _as_str(first_vuln, "first_patched_version") or None
+            advisories.append(
+                RawAdvisory(
+                    published_at=_as_str(item, "published_at"),
+                    html_url=_as_str(item, "html_url"),
+                    cve_id=_as_str(item, "cve_id") or _as_str(item, "ghsa_id"),
+                    summary=_as_str(item, "summary"),
+                    severity=_as_str(item, "severity", "medium"),
+                    vulnerable_range=_as_str(first_vuln, "vulnerable_version_range", "см. бюллетень"),
+                    first_patched_version=patched,
+                )
+            )
+        return advisories
+
+    def list_issues(self, repo: str, state: str, since: str) -> list[RawIssue]:
+        """Возвращает issues репозитория в указанном состоянии (с пагинацией)."""
+        url = f"{GITHUB_API}/repos/{repo}/issues"
+        params = {"state": state, "since": since, "sort": "updated", "direction": "desc"}
+        issues = []
+        for item in self._get_list(url, params=params):
+            labels = []
+            for label in _as_list(item.get("labels")):
+                label_name = _as_str(_as_mapping(label), "name")
+                if label_name:
+                    labels.append(label_name)
+            milestone = _as_mapping(item.get("milestone"))
+            issues.append(
+                RawIssue(
+                    number=_as_int(item, "number"),
+                    html_url=_as_str(item, "html_url"),
+                    title=_as_str(item, "title"),
+                    created_at=_as_str(item, "created_at"),
+                    closed_at=_as_str(item, "closed_at"),
+                    milestone=_as_str(milestone, "title"),
+                    labels=tuple(labels),
+                    is_pull_request="pull_request" in item,
+                )
+            )
+        return issues
