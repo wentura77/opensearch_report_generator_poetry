@@ -1,0 +1,22 @@
+[tool.poetry]
+name = "opensearch-report-generator"
+version = "0.3.0"
+description = "Автоматический генератор отчетов безопасности и релизов OpenSearch (без ИИ) с экспортом в 5-вкладочный Excel и PDF"
+authors = ["DevSecOps Team <devops@example.com>"]
+readme = "README.md"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = ">=3.10,<4.0"
+requests = ">=2.31.0"
+Jinja2 = ">=3.1.2"
+weasyprint = ">=60.0"
+openpyxl = ">=3.1.2"
+deep-translator = ">=1.11.4"
+
+[tool.poetry.group.dev.dependencies]
+ruff = ">=0.6.0"
+
+[build-system]
+requires = ["poetry-core>=1.9.0"]
+build-backend = "poetry.core.masonry.api"

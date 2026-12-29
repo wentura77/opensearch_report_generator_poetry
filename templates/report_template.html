@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<style>
+  @page {
+    size: A4;
+    margin: 20mm 18mm 20mm 18mm;
+    @bottom-right {
+      content: "Страница " counter(page) " из " counter(pages);
+      font-family: 'DejaVu Sans', Arial, sans-serif;
+      font-size: 8.5pt;
+      color: #64748b;
+    }
+    @bottom-left {
+      content: "OpenSearch Security & Release Report — {{ period }}";
+      font-family: 'DejaVu Sans', Arial, sans-serif;
+      font-size: 8.5pt;
+      color: #64748b;
+    }
+  }
+  body { font-family: 'DejaVu Sans', Arial, sans-serif; font-size: 10pt; line-height: 1.48; color: #1e293b; margin: 0; padding: 0; }
+  .header-banner { background-color: #0f172a; color: #ffffff; padding: 18px 22px; border-radius: 6px; margin-bottom: 18px; border-left: 6px solid #0284c7; }
+  .header-banner h1 { margin: 0 0 6px 0; font-size: 17pt; font-weight: bold; }
+  .header-banner p { margin: 0; font-size: 9.5pt; color: #cbd5e1; }
+  h2 { font-size: 12.5pt; color: #0f172a; border-bottom: 2px solid #0284c7; padding-bottom: 4px; margin-top: 20px; margin-bottom: 10px; break-after: avoid; }
+  h3 { font-size: 10.5pt; color: #1e3a8a; margin-top: 12px; margin-bottom: 6px; break-after: avoid; }
+  p { margin-top: 0; margin-bottom: 8px; }
+  a { color: #0284c7; text-decoration: underline; word-break: break-all; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 9pt; break-inside: avoid; }
+  th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background-color: #f1f5f9; color: #0f172a; font-weight: bold; }
+  .meta-table th { width: 32%; background-color: #f8fafc; }
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 8pt; font-weight: bold; color: #ffffff; }
+  .badge-high { background-color: #dc2626; }
+  .badge-medium { background-color: #d97706; }
+  .badge-info { background-color: #0284c7; }
+  .badge-ok { background-color: #16a34a; }
+  .badge-eol { background-color: #64748b; }
+  .card { border: 1px solid #e2e8f0; border-left: 4px solid #0284c7; background-color: #f8fafc; padding: 10px 14px; margin-bottom: 10px; border-radius: 4px; break-inside: avoid; }
+  ul { margin-top: 4px; margin-bottom: 10px; padding-left: 20px; }
+  li { margin-bottom: 5px; break-inside: avoid; }
+</style>
+</head>
+<body>
+
+  <div class="header-banner">
+    <h1>Бюллетень безопасности и обзор релизов OpenSearch</h1>
+    <p>Автоматический отчет (GitHub API) | Self-Hosted (Upstream) | {{ period }}</p>
+  </div>
+
+  <h2>1. Overview (Паспорт и сводка периода)</h2>
+  <table class="meta-table">
+    <tr><th>Отчетный период</th><td>{{ start_date }} — {{ end_date }} ({{ period }})</td></tr>
+    <tr><th>Целевая система</th><td>OpenSearch и OpenSearch Dashboards (Self-Hosted / Upstream)</td></tr>
+    <tr><th>Сводка по категориям</th><td>
+      OpenSearch-Open: <strong>{{ os_open|length }}</strong> |
+      OpenSearch-Closed: <strong>{{ os_closed|length }}</strong> |
+      Dashboards-Open: <strong>{{ dash_open|length }}</strong> |
+      Dashboards-Closed: <strong>{{ dash_closed|length }}</strong>
+    </td></tr>
+    <tr><th>Уровень критичности</th><td><span class="badge {{ max_badge }}">{{ max_severity }}</span></td></tr>
+    <tr><th>Сгенерировано</th><td>{{ generated_at }}</td></tr>
+  </table>
+
+  <h2>2. Выпущенные релизы</h2>
+  {% if releases %}
+    {% for r in releases %}
+    <div class="card">
+      <h3>{{ r.repo }} {{ r.version }} ({{ r.date }}) — <a href="{{ r.url }}">{{ r.url }}</a></h3>
+      <ul>
+        {% for note in r.notes %}<li>{{ note }}</li>{% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+  {% else %}
+    <p>За указанный период новых релизов не зафиксировано.</p>
+  {% endif %}
+
+  <h2>3. OpenSearch-Open (Открытые баги и CVE ядра)</h2>
+  {% if os_open %}
+  <table>
+    <thead><tr><th style="width: 14%;">ID</th><th style="width: 16%;">Тип</th><th style="width: 13%;">Риск</th><th style="width: 57%;">Описание и ссылка</th></tr></thead>
+    <tbody>
+      {% for i in os_open %}
+      <tr>
+        <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
+        <td>{{ i.type }}</td>
+        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
+        <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Открытых записей за период не найдено.</p>{% endif %}
+
+  <h2>4. OpenSearch-Closed (Закрытые исправления ядра)</h2>
+  {% if os_closed %}
+  <table>
+    <thead><tr><th style="width: 14%;">ID</th><th style="width: 16%;">Тип</th><th style="width: 13%;">Риск</th><th style="width: 57%;">Описание и ссылка</th></tr></thead>
+    <tbody>
+      {% for i in os_closed %}
+      <tr>
+        <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
+        <td>{{ i.type }}</td>
+        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
+        <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Закрытых записей за период не найдено.</p>{% endif %}
+
+  <h2>5. OpenSearchDashboard-Open (Открытые задачи UI)</h2>
+  {% if dash_open %}
+  <table>
+    <thead><tr><th style="width: 14%;">ID</th><th style="width: 16%;">Тип</th><th style="width: 13%;">Риск</th><th style="width: 57%;">Описание и ссылка</th></tr></thead>
+    <tbody>
+      {% for i in dash_open %}
+      <tr>
+        <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
+        <td>{{ i.type }}</td>
+        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
+        <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Открытых записей за период не найдено.</p>{% endif %}
+
+  <h2>6. OpenSearchDashboard-Closed (Закрытые задачи UI)</h2>
+  {% if dash_closed %}
+  <table>
+    <thead><tr><th style="width: 14%;">ID</th><th style="width: 16%;">Тип</th><th style="width: 13%;">Риск</th><th style="width: 57%;">Описание и ссылка</th></tr></thead>
+    <tbody>
+      {% for i in dash_closed %}
+      <tr>
+        <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
+        <td>{{ i.type }}</td>
+        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
+        <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>Закрытых записей за период не найдено.</p>{% endif %}
+
+  <h2>7. Сроки поддержки релизов (Upstream)</h2>
+  <table>
+    <thead><tr><th style="width: 18%;">Версия</th><th style="width: 26%;">Статус поддержки</th><th style="width: 56%;">Примечание и целевой путь обновления</th></tr></thead>
+    <tbody>
+      {% for m in support_matrix %}
+      <tr>
+        <td><strong>{{ m.version }}</strong></td>
+        <td><span class="badge {{ m.badge_cls }}">{{ m.status }}</span></td>
+        <td>{{ m.note }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+</body>
+</html>

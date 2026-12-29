@@ -1,0 +1,36 @@
+# Автоматический генератор отчетов OpenSearch (Poetry + 5 вкладок Excel + PDF)
+
+Проект на базе **Poetry** для регулярной генерации отчетов по обновлениям, уязвимостям и багам OpenSearch (Self-Hosted / Upstream) без использования ИИ.
+
+## Что генерирует скрипт
+При запуске в папке `output/` создаются:
+1. **Excel-книга (`.xlsx`)** строго из 5 вкладок:
+   - `Overview` — сводка метрик, список релизов периода и таблица сроков поддержки Upstream.
+   - `OpenSearch-Open` — свежие открытые баги и CVE ядра и плагинов.
+   - `OpenSearch-Closed` — закрытые баги и уязвимости ядра и плагинов.
+   - `OpenSearchDashboard-Open` — открытые дефекты и CVE зависимостей OpenSearch Dashboards.
+   - `OpenSearchDashboard-Closed` — закрытые дефекты и обновленные зависимости OpenSearch Dashboards.
+2. **PDF-бюллетень (`.pdf`)** с корпоративной версткой A4 через Jinja2 и WeasyPrint.
+
+## Установка и запуск (Poetry)
+
+1. Установите зависимости:
+   ```bash
+   poetry install --without dev
+   ```
+   *(Для Linux/Ubuntu также требуются системные библиотеки для WeasyPrint: `sudo apt-get install -y libpango-1.0-0 libpangocairo-1.0-0 fonts-dejavu`).*
+
+2. Задайте токен GitHub (рекомендуется для увеличения лимита API до 5000 запросов/час):
+   ```bash
+   export GITHUB_TOKEN="ваш_токен_github"
+   ```
+
+3. Настройте параметры в `config.py` (можно включить `AUTO_PREVIOUS_MONTH = True` для автоматического выбора прошлого месяца) и запустите:
+   ```bash
+   poetry run python generate_report.py
+   ```
+
+## Запуск по расписанию (Cron)
+```cron
+0 9 1 * * cd /path/to/opensearch_report_generator && /root/.local/bin/poetry run python generate_report.py >> cron.log 2>&1
+```
