@@ -23,11 +23,42 @@
   .header-banner { background-color: #0f172a; color: #ffffff; padding: 18px 22px; border-radius: 6px; margin-bottom: 18px; border-left: 6px solid #0284c7; }
   .header-banner h1 { margin: 0 0 6px 0; font-size: 17pt; font-weight: bold; }
   .header-banner p { margin: 0; font-size: 9.5pt; color: #cbd5e1; }
+  h2 {
+    font-size: 12.5pt;
+    color: #0f172a;
+    border-bottom: 2px solid #0284c7;
+    padding-bottom: 4px;
+    margin-top: 20px;
+    margin-bottom: 10px;
+    break-before: page; /* Каждый новый раздел начинается с нового листа */
+    break-after: avoid;
+  }
+  h2:first-of-type {
+    break-before: auto; /* Первый раздел остаётся на первой странице сразу под баннером */
+  }
+
   h2 { font-size: 12.5pt; color: #0f172a; border-bottom: 2px solid #0284c7; padding-bottom: 4px; margin-top: 20px; margin-bottom: 10px; break-after: avoid; }
   h3 { font-size: 10.5pt; color: #1e3a8a; margin-top: 12px; margin-bottom: 6px; break-after: avoid; }
   p { margin-top: 0; margin-bottom: 8px; }
   a { color: #0284c7; text-decoration: underline; word-break: break-all; }
-  table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 9pt; break-inside: avoid; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 14px;
+    font-size: 9pt;
+    break-inside: auto; /* Разрешаем длинной таблице начинаться сразу под заголовком */
+  }
+  thead {
+    display: table-header-group; /* Дублируем шапку таблицы при переносе на новый лист */
+  }
+  tr {
+    break-inside: avoid; /* Запрещаем разрыв отдельной строки пополам */
+    break-after: auto;
+  }
+  .meta-table {
+    break-inside: avoid; /* Небольшую таблицу паспорта оставляем неразрывной */
+  }
+
   th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; }
   th { background-color: #f1f5f9; color: #0f172a; font-weight: bold; }
   .meta-table th { width: 32%; background-color: #f8fafc; }

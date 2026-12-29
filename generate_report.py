@@ -46,6 +46,13 @@ def detect_type_and_severity(labels: list) -> tuple[str, str]:
         severity = "Low"
     return item_type, severity
 
+def parse_version(version_str: str) -> tuple[int, ...]:
+    """Преобразует строку версии ('3.10.1') в кортеж чисел ((3, 10, 1)) для корректного сравнения."""
+    parts = []
+    for part in version_str.split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
 
 def fetch_github_releases():
     releases = []
@@ -66,7 +73,7 @@ def fetch_github_releases():
 
             major = tag.split(".")[0] if "." in tag else ""
             if repo == "opensearch-project/OpenSearch" and major in latest_by_branch:
-                if tag > latest_by_branch[major]:
+                if parse_version(tag) > parse_version(latest_by_branch[major]):
                     latest_by_branch[major] = tag
 
             if config.START_DATE <= pub_date <= config.END_DATE:
