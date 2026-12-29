@@ -64,6 +64,7 @@
   .badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 8pt; font-weight: bold; color: #ffffff; }
   .badge-high { background-color: #dc2626; }
   .badge-medium { background-color: #d97706; }
+  .badge-low { background-color: #0284c7; }
   .badge-info { background-color: #0284c7; }
   .badge-ok { background-color: #16a34a; }
   .badge-eol { background-color: #64748b; }
@@ -116,7 +117,7 @@
       <tr>
         <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
         <td>{{ i.type }}</td>
-        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
+        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% elif 'Low' in i.severity %}badge-low{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
         <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
       </tr>
       {% endfor %}
@@ -133,7 +134,7 @@
       <tr>
         <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
         <td>{{ i.type }}</td>
-        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
+        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% elif 'Low' in i.severity %}badge-low{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
         <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
       </tr>
       {% endfor %}
@@ -150,7 +151,7 @@
       <tr>
         <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
         <td>{{ i.type }}</td>
-        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
+        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% elif 'Low' in i.severity %}badge-low{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
         <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
       </tr>
       {% endfor %}
@@ -167,7 +168,7 @@
       <tr>
         <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
         <td>{{ i.type }}</td>
-        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
+        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% elif 'Low' in i.severity %}badge-low{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
         <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
       </tr>
       {% endfor %}

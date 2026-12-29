@@ -54,9 +54,46 @@ def parse_version(version_str: str) -> tuple[int, ...]:
         parts.append(int(digits) if digits else 0)
     return tuple(parts)
 
+
+def parse_github_dt(value: str):
+    """Парсит ISO 8601 дату GitHub в timezone-aware UTC datetime."""
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def in_period(value: str) -> bool:
+    dt = parse_github_dt(value)
+    return dt is not None and config.START_DT <= dt <= config.END_DT
+
+
+def github_get_paginated(url: str, params: dict | None = None, per_page: int = 100, max_pages: int = 10) -> list:
+    """Загружает все страницы ответа GitHub API (список) с ограничением max_pages."""
+    results = []
+    base_params = dict(params or {})
+    for page in range(1, max_pages + 1):
+        query = {**base_params, "per_page": per_page, "page": page}
+        resp = requests.get(url, headers=HEADERS, params=query, timeout=15)
+        if resp.status_code != 200:
+            break
+        data = resp.json()
+        if not isinstance(data, list) or not data:
+            break
+        results.extend(data)
+        if len(data) < per_page:
+            break
+    return results
+
+
 def fetch_github_releases():
     releases = []
-    latest_by_branch = {"2": "2.19.9", "3": "3.10.1"}
+    latest_by_branch = dict(config.INITIAL_BRANCH_VERSIONS)
 
     for repo in config.RELEASE_REPOS:
         url = f"https://api.github.com/repos/{repo}/releases?per_page=15"
@@ -76,7 +113,7 @@ def fetch_github_releases():
                 if parse_version(tag) > parse_version(latest_by_branch[major]):
                     latest_by_branch[major] = tag
 
-            if config.START_DATE <= pub_date <= config.END_DATE:
+            if in_period(pub_date):
                 raw_lines = [
                     line.strip("-* ").strip()
                     for line in (rel.get("body") or "").splitlines()
@@ -100,13 +137,10 @@ def fetch_repo_issues(repos: list, state: str) -> list:
     seen_urls = set()
 
     for repo in repos:
-        adv_url = f"https://api.github.com/repos/{repo}/security-advisories?per_page=15"
-        resp = requests.get(adv_url, headers=HEADERS, timeout=15)
-        if resp.status_code != 200:
-            continue
-        for adv in resp.json():
+        adv_url = f"https://api.github.com/repos/{repo}/security-advisories"
+        for adv in github_get_paginated(adv_url):
             pub_date = adv.get("published_at", "")
-            if not (config.START_DATE <= pub_date <= config.END_DATE):
+            if not in_period(pub_date):
                 continue
             html_url = adv.get("html_url", "")
             if html_url in seen_urls:
@@ -139,17 +173,12 @@ def fetch_repo_issues(repos: list, state: str) -> list:
             "since": config.START_DATE,
             "sort": "updated",
             "direction": "desc",
-            "per_page": config.MAX_ISSUES_PER_TAB,
         }
-        resp = requests.get(url, headers=HEADERS, params=params, timeout=15)
-        if resp.status_code != 200:
-            continue
-
-        for issue in resp.json():
+        for issue in github_get_paginated(url, params=params):
             if "pull_request" in issue:
                 continue
             target_date = issue.get("created_at", "") if state == "open" else (issue.get("closed_at") or "")
-            if not (config.START_DATE <= target_date <= config.END_DATE):
+            if not in_period(target_date):
                 continue
 
             html_url = issue.get("html_url", "")
@@ -171,6 +200,7 @@ def fetch_repo_issues(repos: list, state: str) -> list:
                 "url": html_url,
             })
 
+    items.sort(key=lambda item: item["date"], reverse=True)
     return items[:config.MAX_ISSUES_PER_TAB]
 
 
@@ -181,7 +211,11 @@ def build_support_matrix(versions, latest_by_branch):
         latest = latest_by_branch.get(major, "")
         latest_minor = ".".join(latest.split(".")[:2]) if latest else ""
 
-        if v == latest_minor:
+        if not latest:
+            status = "Нет данных"
+            badge_cls = "badge-eol"
+            note = f"Не удалось определить актуальный релиз серии {major}.x."
+        elif v == latest_minor:
             status = "На поддержке"
             badge_cls = "badge-ok"
             note = (
@@ -407,7 +441,51 @@ def export_excel_5_tabs(
     wb.save(xlsx_path)
 
 
+SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+SEVERITY_LABELS = {
+    "critical": ("CRITICAL / КРИТИЧЕСКИЙ", "badge-high"),
+    "high": ("HIGH / ВЫСОКИЙ", "badge-high"),
+    "medium": ("MEDIUM / СРЕДНИЙ", "badge-medium"),
+    "low": ("LOW / НИЗКИЙ", "badge-low"),
+}
+
+
+def resolve_max_severity(items: list) -> tuple[str, str]:
+    """Возвращает подпись и CSS-класс максимальной критичности по всем записям отчёта."""
+    if not items:
+        return "НЕТ ДАННЫХ", "badge-eol"
+    best = "low"
+    for item in items:
+        key = (item.get("severity") or "medium").lower()
+        if SEVERITY_RANK.get(key, 2) > SEVERITY_RANK[best]:
+            best = key
+    return SEVERITY_LABELS[best]
+
+
+def validate_config():
+    errors = []
+    if not config.RELEASE_REPOS:
+        errors.append("не задан RELEASE_REPOS")
+    if not config.DASHBOARDS_REPOS:
+        errors.append("не задан DASHBOARDS_REPOS")
+    if not config.VERSION_TRACKING_REPO:
+        errors.append("не задан VERSION_TRACKING_REPO")
+    elif config.RELEASE_REPOS and config.VERSION_TRACKING_REPO not in config.RELEASE_REPOS:
+        errors.append("VERSION_TRACKING_REPO должен входить в RELEASE_REPOS")
+    missing_dashboards = [r for r in config.DASHBOARDS_REPOS if r not in config.RELEASE_REPOS]
+    if missing_dashboards:
+        errors.append(
+            "DASHBOARDS_REPOS должен быть подмножеством RELEASE_REPOS: "
+            + ", ".join(missing_dashboards)
+        )
+    if errors:
+        raise SystemExit(
+            "Ошибка конфигурации: " + "; ".join(errors) + ". Проверьте .env (пример — .env.example)."
+        )
+
+
 def main():
+    validate_config()
     os.makedirs(config.OUTPUT_DIR, exist_ok=True)
     print(f"Период отчета: {config.REPORT_PERIOD_LABEL} ({config.START_DATE[:10]} — {config.END_DATE[:10]})")
 
@@ -442,15 +520,9 @@ def main():
     )
 
     print("5. Генерация PDF через Jinja2 + WeasyPrint...")
-    all_advisories = [
-        i for i in (os_open + os_closed + dash_open + dash_closed) if i["type"] == "Security / CVE"
-    ]
-    has_high = any(
-        "high" in i["severity"].lower() or "critical" in i["severity"].lower()
-        for i in (os_open + dash_open)
-    )
-    max_severity = "HIGH / ВЫСОКИЙ" if has_high else "MEDIUM / СРЕДНИЙ"
-    max_badge = "badge-high" if has_high else "badge-medium"
+    all_items = os_open + os_closed + dash_open + dash_closed
+    all_advisories = [i for i in all_items if i["type"] == "Security / CVE"]
+    max_severity, max_badge = resolve_max_severity(all_items)
 
     env = Environment(loader=FileSystemLoader("templates"))
     template = env.get_template("report_template.html")
