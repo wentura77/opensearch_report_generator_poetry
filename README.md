@@ -29,11 +29,14 @@
    - `AUTO_PREVIOUS_MONTH` — `true` для автоматического выбора прошлого календарного месяца;
    - `START_DATE`, `END_DATE`, `REPORT_PERIOD_LABEL` — ручной период отчёта (когда `AUTO_PREVIOUS_MONTH=false`);
    - `ENABLE_AUTO_TRANSLATE` — автоперевод на русский (`true`/`false`);
-   - `OUTPUT_DIR` — каталог для результатов.
+   - `OUTPUT_DIR` — каталог для результатов;
+   - `RELEASE_REPOS` — список всех репозиториев для сбора релизов и issues (через запятую);
+   - `DASHBOARDS_REPOS` — подмножество `RELEASE_REPOS` для вкладок Dashboards;
+   - `VERSION_TRACKING_REPO` — репозиторий, по релизам которого определяются последние версии веток.
 
    Если `.env` отсутствует или переменная не задана, используются значения по умолчанию. Переменные окружения, заданные в системе, имеют приоритет над `.env`.
 
-3. При необходимости измените структурные настройки в `config.py` (`IN_USE_VERSIONS`, `CORE_AND_PLUGIN_REPOS`, `DASHBOARDS_REPO`, `MAX_ISSUES_PER_TAB`) и запустите:
+3. При необходимости измените структурные настройки в `config.py` (`IN_USE_VERSIONS`, `MAX_ISSUES_PER_TAB`) и запустите:
    ```bash
    poetry run python generate_report.py
    ```

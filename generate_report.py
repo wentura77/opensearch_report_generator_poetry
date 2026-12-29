@@ -58,7 +58,7 @@ def fetch_github_releases():
     releases = []
     latest_by_branch = {"2": "2.19.9", "3": "3.10.1"}
 
-    for repo in ["opensearch-project/OpenSearch", config.DASHBOARDS_REPO]:
+    for repo in config.RELEASE_REPOS:
         url = f"https://api.github.com/repos/{repo}/releases?per_page=15"
         resp = requests.get(url, headers=HEADERS, timeout=15)
         if resp.status_code != 200:
@@ -72,7 +72,7 @@ def fetch_github_releases():
             tag = rel.get("tag_name", "").lstrip("v")
 
             major = tag.split(".")[0] if "." in tag else ""
-            if repo == "opensearch-project/OpenSearch" and major in latest_by_branch:
+            if repo == config.VERSION_TRACKING_REPO and major in latest_by_branch:
                 if parse_version(tag) > parse_version(latest_by_branch[major]):
                     latest_by_branch[major] = tag
 
@@ -415,12 +415,13 @@ def main():
     releases, latest_by_branch = fetch_github_releases()
 
     print("2. Сбор OpenSearch-Open и OpenSearch-Closed...")
-    os_open = fetch_repo_issues(config.CORE_AND_PLUGIN_REPOS, state="open")
-    os_closed = fetch_repo_issues(config.CORE_AND_PLUGIN_REPOS, state="closed")
+    core_repos = [repo for repo in config.RELEASE_REPOS if repo not in config.DASHBOARDS_REPOS]
+    os_open = fetch_repo_issues(core_repos, state="open")
+    os_closed = fetch_repo_issues(core_repos, state="closed")
 
     print("3. Сбор OpenSearchDashboard-Open и OpenSearchDashboard-Closed...")
-    dash_open = fetch_repo_issues([config.DASHBOARDS_REPO], state="open")
-    dash_closed = fetch_repo_issues([config.DASHBOARDS_REPO], state="closed")
+    dash_open = fetch_repo_issues(config.DASHBOARDS_REPOS, state="open")
+    dash_closed = fetch_repo_issues(config.DASHBOARDS_REPOS, state="closed")
 
     support_matrix = build_support_matrix(config.IN_USE_VERSIONS, latest_by_branch)
 

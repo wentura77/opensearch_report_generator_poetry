@@ -14,6 +14,11 @@ def _env_bool(name: str, default: bool) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _env_list(name: str) -> list[str]:
+    value = os.getenv(name, "")
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
 def get_previous_month_range():
     """Автоматически вычисляет границы предыдущего календарного месяца в UTC."""
     now = datetime.now(timezone.utc)
@@ -44,14 +49,11 @@ else:
 IN_USE_VERSIONS = ["2.15", "2.19", "3.0", "3.3", "3.10"]
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
 
-CORE_AND_PLUGIN_REPOS = [
-    "opensearch-project/OpenSearch",
-    "opensearch-project/security",
-    "opensearch-project/alerting",
-    "opensearch-project/ml-commons",
-]
+# Репозитории, по которым отслеживаются релизы и собираются issues (список в .env)
+RELEASE_REPOS = _env_list("RELEASE_REPOS")
+DASHBOARDS_REPOS = _env_list("DASHBOARDS_REPOS")
+VERSION_TRACKING_REPO = os.getenv("VERSION_TRACKING_REPO", "")
 
-DASHBOARDS_REPO = "opensearch-project/OpenSearch-Dashboards"
 MAX_ISSUES_PER_TAB = 25
 ENABLE_AUTO_TRANSLATE = _env_bool("ENABLE_AUTO_TRANSLATE", True)
 OUTPUT_DIR = os.getenv("OUTPUT_DIR", "output")
