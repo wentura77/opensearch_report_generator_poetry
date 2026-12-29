@@ -40,6 +40,7 @@
   h3 { font-size: 10.5pt; color: #1e3a8a; margin-top: 12px; margin-bottom: 6px; break-after: avoid; }
   p { margin-top: 0; margin-bottom: 8px; }
   a { color: #0284c7; text-decoration: underline; word-break: break-all; }
+  .muted { color: #64748b; font-size: 8.5pt; }
   table {
     width: 100%;
     border-collapse: collapse;
@@ -108,73 +109,32 @@
     <p>За указанный период новых релизов не зафиксировано.</p>
   {% endif %}
 
-  <h2>3. OpenSearch-Open (Открытые баги и CVE ядра)</h2>
-  {% if os_open %}
+  {% macro issue_table(title, items, empty_text) %}
+  <h2>{{ title }}</h2>
+  {% if items %}
   <table>
     <thead><tr><th style="width: 14%;">ID</th><th style="width: 16%;">Тип</th><th style="width: 13%;">Риск</th><th style="width: 57%;">Описание и ссылка</th></tr></thead>
     <tbody>
-      {% for i in os_open %}
+      {% for i in items %}
       <tr>
         <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
         <td>{{ i.type }}</td>
         <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% elif 'Low' in i.severity %}badge-low{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
-        <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
+        <td>{{ i.title }}{% if i.component %}<br><span class="muted">{{ i.component }}{% if i.versions %} · {{ i.versions }}{% endif %}</span>{% endif %}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-  {% else %}<p>Открытых записей за период не найдено.</p>{% endif %}
+  {% else %}<p>{{ empty_text }}</p>{% endif %}
+  {% endmacro %}
 
-  <h2>4. OpenSearch-Closed (Закрытые исправления ядра)</h2>
-  {% if os_closed %}
-  <table>
-    <thead><tr><th style="width: 14%;">ID</th><th style="width: 16%;">Тип</th><th style="width: 13%;">Риск</th><th style="width: 57%;">Описание и ссылка</th></tr></thead>
-    <tbody>
-      {% for i in os_closed %}
-      <tr>
-        <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
-        <td>{{ i.type }}</td>
-        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% elif 'Low' in i.severity %}badge-low{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
-        <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}<p>Закрытых записей за период не найдено.</p>{% endif %}
+  {{ issue_table("3. OpenSearch-Open (Открытые баги и CVE ядра)", os_open, "Открытых записей за период не найдено.") }}
 
-  <h2>5. OpenSearchDashboard-Open (Открытые задачи UI)</h2>
-  {% if dash_open %}
-  <table>
-    <thead><tr><th style="width: 14%;">ID</th><th style="width: 16%;">Тип</th><th style="width: 13%;">Риск</th><th style="width: 57%;">Описание и ссылка</th></tr></thead>
-    <tbody>
-      {% for i in dash_open %}
-      <tr>
-        <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
-        <td>{{ i.type }}</td>
-        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% elif 'Low' in i.severity %}badge-low{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
-        <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}<p>Открытых записей за период не найдено.</p>{% endif %}
+  {{ issue_table("4. OpenSearch-Closed (Закрытые исправления ядра)", os_closed, "Закрытых записей за период не найдено.") }}
 
-  <h2>6. OpenSearchDashboard-Closed (Закрытые задачи UI)</h2>
-  {% if dash_closed %}
-  <table>
-    <thead><tr><th style="width: 14%;">ID</th><th style="width: 16%;">Тип</th><th style="width: 13%;">Риск</th><th style="width: 57%;">Описание и ссылка</th></tr></thead>
-    <tbody>
-      {% for i in dash_closed %}
-      <tr>
-        <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
-        <td>{{ i.type }}</td>
-        <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% elif 'Low' in i.severity %}badge-low{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
-        <td>{{ i.title }}<br><a href="{{ i.url }}">{{ i.url }}</a></td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}<p>Закрытых записей за период не найдено.</p>{% endif %}
+  {{ issue_table("5. OpenSearchDashboard-Open (Открытые задачи UI)", dash_open, "Открытых записей за период не найдено.") }}
+
+  {{ issue_table("6. OpenSearchDashboard-Closed (Закрытые задачи UI)", dash_closed, "Закрытых записей за период не найдено.") }}
 
   <h2>7. Сроки поддержки релизов (Upstream)</h2>
   <table>

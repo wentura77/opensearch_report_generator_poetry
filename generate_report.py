@@ -1,32 +1,138 @@
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-import requests
+from functools import lru_cache
+
 import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.utils import get_column_letter
-from jinja2 import Environment, FileSystemLoader
+import requests
 import weasyprint
+from jinja2 import Environment, FileSystemLoader
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 import config
 
 try:
     from deep_translator import GoogleTranslator
+
     HAS_TRANSLATOR = True
 except ImportError:
     HAS_TRANSLATOR = False
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 HEADERS = {"Accept": "application/vnd.github+json"}
 if config.GITHUB_TOKEN:
     HEADERS["Authorization"] = f"Bearer {config.GITHUB_TOKEN}"
 
+MAX_WORKERS = 8
+TRANSLATE_WORKERS = 4
+TRANSLATE_MAX_RETRIES = 3
+
+_SESSION_LOCAL = threading.local()
+_RATE_LIMIT_WARNED = False
+_TRANSLATION_WARNED = False
+_TRANSLATOR_LOCAL = threading.local()
+_TRANSLATE_LOCK = threading.Lock()
+_LAST_TRANSLATE_TS = 0.0
+
+
+def _get_session() -> requests.Session:
+    session = getattr(_SESSION_LOCAL, "session", None)
+    if session is None:
+        session = requests.Session()
+        session.headers.update(HEADERS)
+        retry = Retry(
+            total=3,
+            backoff_factor=1,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset(["GET"]),
+            respect_retry_after_header=True,
+        )
+        adapter = HTTPAdapter(max_retries=retry)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        _SESSION_LOCAL.session = session
+    return session
+
+
+def github_get(url: str, params: dict | None = None, timeout: int = 15) -> requests.Response:
+    global _RATE_LIMIT_WARNED
+    resp = _get_session().get(url, params=params, timeout=timeout)
+    remaining = resp.headers.get("X-RateLimit-Remaining")
+    if not _RATE_LIMIT_WARNED and remaining is not None and remaining.isdigit() and int(remaining) <= 1:
+        _RATE_LIMIT_WARNED = True
+        reset = resp.headers.get("X-RateLimit-Reset", "?")
+        print(f"[WARN] Лимит GitHub API почти исчерпан (осталось {remaining}, reset={reset}). Задайте GITHUB_TOKEN.")
+    return resp
+
+
+def _get_translator():
+    if not HAS_TRANSLATOR:
+        return None
+    translator = getattr(_TRANSLATOR_LOCAL, "translator", None)
+    if translator is None:
+        translator = GoogleTranslator(source="en", target="ru")
+        _TRANSLATOR_LOCAL.translator = translator
+    return translator
+
+
+def _wait_translate_slot():
+    global _LAST_TRANSLATE_TS
+    delay = max(config.TRANSLATE_REQUEST_DELAY, 0.0)
+    with _TRANSLATE_LOCK:
+        now = time.monotonic()
+        scheduled = max(now, _LAST_TRANSLATE_TS + delay)
+        _LAST_TRANSLATE_TS = scheduled
+        wait = scheduled - now
+    if wait > 0:
+        time.sleep(wait)
+
+
+@lru_cache(maxsize=2048)
+def _translate_cached(text: str) -> str:
+    global _TRANSLATION_WARNED
+    translator = _get_translator()
+    if translator is None:
+        return text
+    last_exc = None
+    for attempt in range(1, TRANSLATE_MAX_RETRIES + 1):
+        _wait_translate_slot()
+        try:
+            return translator.translate(text[:4500]) or text
+        except Exception as exc:
+            last_exc = exc
+            if attempt < TRANSLATE_MAX_RETRIES:
+                time.sleep(min(2**attempt, 10))
+    if not _TRANSLATION_WARNED:
+        _TRANSLATION_WARNED = True
+        print(f"[WARN] Автоперевод недоступен, используется оригинальный текст: {last_exc}")
+    return text
+
 
 def translate_text(text: str) -> str:
     if not config.ENABLE_AUTO_TRANSLATE or not HAS_TRANSLATOR or not text:
         return text
-    try:
-        return GoogleTranslator(source="en", target="ru").translate(text[:4500])
-    except Exception:
-        return text
+    return _translate_cached(text)
+
+
+def translate_many(texts: list[str]) -> dict[str, str]:
+    """Переводит уникальные тексты параллельно с общим троттлингом запросов."""
+    if not config.ENABLE_AUTO_TRANSLATE or not HAS_TRANSLATOR:
+        return {}
+    unique = list(dict.fromkeys(text for text in texts if text))
+    if not unique:
+        return {}
+    if len(unique) == 1:
+        return {unique[0]: translate_text(unique[0])}
+    workers = min(TRANSLATE_WORKERS, len(unique))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        translated = list(pool.map(translate_text, unique))
+    return dict(zip(unique, translated))
 
 
 def detect_type_and_severity(labels: list) -> tuple[str, str]:
@@ -79,7 +185,7 @@ def github_get_paginated(url: str, params: dict | None = None, per_page: int = 1
     base_params = dict(params or {})
     for page in range(1, max_pages + 1):
         query = {**base_params, "per_page": per_page, "page": page}
-        resp = requests.get(url, headers=HEADERS, params=query, timeout=15)
+        resp = github_get(url, params=query)
         if resp.status_code != 200:
             break
         data = resp.json()
@@ -91,117 +197,207 @@ def github_get_paginated(url: str, params: dict | None = None, per_page: int = 1
     return results
 
 
+def _fetch_repo_releases(repo: str) -> tuple[list, dict]:
+    releases = []
+    latest_major = {}
+    url = f"https://api.github.com/repos/{repo}/releases"
+    try:
+        resp = github_get(url, params={"per_page": 15})
+    except requests.RequestException as exc:
+        print(f"[WARN] Не удалось получить релизы {repo}: {exc}")
+        return releases, latest_major
+    if resp.status_code != 200:
+        print(f"[WARN] Не удалось получить релизы {repo}: HTTP {resp.status_code}")
+        return releases, latest_major
+
+    for rel in resp.json():
+        if rel.get("prerelease") or rel.get("draft"):
+            continue
+        pub_date = rel.get("published_at", "")
+        tag = rel.get("tag_name", "").lstrip("v")
+
+        major = tag.split(".")[0] if "." in tag else ""
+        if repo == config.VERSION_TRACKING_REPO and major in config.INITIAL_BRANCH_VERSIONS:
+            current = latest_major.get(major)
+            if current is None or parse_version(tag) > parse_version(current):
+                latest_major[major] = tag
+
+        if in_period(pub_date):
+            raw_lines = [
+                line.strip("-* ").strip()
+                for line in (rel.get("body") or "").splitlines()
+                if line.strip().startswith(("-", "*"))
+            ][:6]
+            releases.append({
+                "repo": repo.split("/")[1],
+                "version": tag,
+                "date": pub_date[:10],
+                "url": rel.get("html_url", ""),
+                "notes": raw_lines,
+            })
+    return releases, latest_major
+
+
 def fetch_github_releases():
     releases = []
     latest_by_branch = dict(config.INITIAL_BRANCH_VERSIONS)
+    repos = config.RELEASE_REPOS
+    if not repos:
+        return releases, latest_by_branch
 
-    for repo in config.RELEASE_REPOS:
-        url = f"https://api.github.com/repos/{repo}/releases?per_page=15"
-        resp = requests.get(url, headers=HEADERS, timeout=15)
-        if resp.status_code != 200:
-            print(f"[WARN] Не удалось получить релизы {repo}: HTTP {resp.status_code}")
-            continue
+    with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(repos))) as pool:
+        results = list(pool.map(_fetch_repo_releases, repos))
 
-        for rel in resp.json():
-            if rel.get("prerelease") or rel.get("draft"):
-                continue
-            pub_date = rel.get("published_at", "")
-            tag = rel.get("tag_name", "").lstrip("v")
-
-            major = tag.split(".")[0] if "." in tag else ""
-            if repo == config.VERSION_TRACKING_REPO and major in latest_by_branch:
-                if parse_version(tag) > parse_version(latest_by_branch[major]):
+    for repo, (repo_releases, latest_major) in zip(repos, results):
+        releases.extend(repo_releases)
+        if repo == config.VERSION_TRACKING_REPO:
+            for major, tag in latest_major.items():
+                if major in latest_by_branch and parse_version(tag) > parse_version(latest_by_branch[major]):
                     latest_by_branch[major] = tag
-
-            if in_period(pub_date):
-                raw_lines = [
-                    line.strip("-* ").strip()
-                    for line in (rel.get("body") or "").splitlines()
-                    if line.strip().startswith(("-", "*"))
-                ][:6]
-                notes = [translate_text(line) for line in raw_lines] if raw_lines else [
-                    "Плановый выпуск исправлений и обновлений безопасности."
-                ]
-                releases.append({
-                    "repo": repo.split("/")[1],
-                    "version": tag,
-                    "date": pub_date[:10],
-                    "url": rel.get("html_url", ""),
-                    "notes": notes,
-                })
     return releases, latest_by_branch
 
 
-def fetch_repo_issues(repos: list, state: str) -> list:
-    items = []
+def _fetch_repo_advisories(repo: str) -> tuple[list, list]:
+    open_items = []
+    closed_items = []
     seen_urls = set()
+    adv_url = f"https://api.github.com/repos/{repo}/security-advisories"
+    try:
+        advisories = github_get_paginated(adv_url)
+    except requests.RequestException as exc:
+        print(f"[WARN] Не удалось получить advisories {repo}: {exc}")
+        return open_items, closed_items
 
-    for repo in repos:
-        adv_url = f"https://api.github.com/repos/{repo}/security-advisories"
-        for adv in github_get_paginated(adv_url):
-            pub_date = adv.get("published_at", "")
-            if not in_period(pub_date):
-                continue
-            html_url = adv.get("html_url", "")
-            if html_url in seen_urls:
-                continue
+    for adv in advisories:
+        pub_date = adv.get("published_at", "")
+        if not in_period(pub_date):
+            continue
+        html_url = adv.get("html_url", "")
+        if html_url in seen_urls:
+            continue
+        seen_urls.add(html_url)
 
-            vulns = adv.get("vulnerabilities") or [{}]
-            patched = vulns[0].get("first_patched_version")
-            is_fixed = bool(patched)
-            if (state == "closed" and not is_fixed) or (state == "open" and is_fixed):
-                continue
-
-            seen_urls.add(html_url)
-            cve_id = adv.get("cve_id") or adv.get("ghsa_id")
-            vuln_range = vulns[0].get("vulnerable_version_range", "см. бюллетень")
-            items.append({
-                "id": cve_id,
-                "component": repo.split("/")[1],
-                "type": "Security / CVE",
-                "severity": (adv.get("severity") or "medium").capitalize(),
-                "date": pub_date[:10],
-                "versions": f"{vuln_range}" + (f" (фикс: {patched})" if patched else " (патч ожидается)"),
-                "title": translate_text(adv.get("summary") or "Бюллетень безопасности OpenSearch"),
-                "url": html_url,
-            })
-
-    for repo in repos:
-        url = f"https://api.github.com/repos/{repo}/issues"
-        params = {
-            "state": state,
-            "since": config.START_DATE,
-            "sort": "updated",
-            "direction": "desc",
+        vulns = adv.get("vulnerabilities") or [{}]
+        patched = vulns[0].get("first_patched_version")
+        cve_id = adv.get("cve_id") or adv.get("ghsa_id")
+        vuln_range = vulns[0].get("vulnerable_version_range", "см. бюллетень")
+        item = {
+            "id": cve_id,
+            "component": repo.split("/")[1],
+            "type": "Security / CVE",
+            "severity": (adv.get("severity") or "medium").capitalize(),
+            "date": pub_date[:10],
+            "versions": f"{vuln_range}" + (f" (фикс: {patched})" if patched else " (патч ожидается)"),
+            "title": adv.get("summary") or "Бюллетень безопасности OpenSearch",
+            "url": html_url,
         }
-        for issue in github_get_paginated(url, params=params):
-            if "pull_request" in issue:
-                continue
-            target_date = issue.get("created_at", "") if state == "open" else (issue.get("closed_at") or "")
-            if not in_period(target_date):
-                continue
+        if patched:
+            closed_items.append(item)
+        else:
+            open_items.append(item)
+    return open_items, closed_items
 
-            html_url = issue.get("html_url", "")
-            if html_url in seen_urls:
-                continue
-            seen_urls.add(html_url)
 
-            item_type, severity = detect_type_and_severity(issue.get("labels", []))
-            milestone = (issue.get("milestone") or {}).get("title") or "В работе / Без вехи"
+def _fetch_repo_issues(repo: str, state: str) -> list:
+    items = []
+    url = f"https://api.github.com/repos/{repo}/issues"
+    params = {
+        "state": state,
+        "since": config.START_DATE,
+        "sort": "updated",
+        "direction": "desc",
+    }
+    try:
+        issues = github_get_paginated(url, params=params)
+    except requests.RequestException as exc:
+        print(f"[WARN] Не удалось получить issues {repo} ({state}): {exc}")
+        return items
 
-            items.append({
-                "id": f"#{issue['number']}",
-                "component": repo.split("/")[1],
-                "type": item_type,
-                "severity": severity,
-                "date": target_date[:10],
-                "versions": milestone,
-                "title": translate_text(issue.get("title", "")),
-                "url": html_url,
-            })
+    for issue in issues:
+        if "pull_request" in issue:
+            continue
+        target_date = issue.get("created_at", "") if state == "open" else (issue.get("closed_at") or "")
+        if not in_period(target_date):
+            continue
 
-    items.sort(key=lambda item: item["date"], reverse=True)
-    return items[:config.MAX_ISSUES_PER_TAB]
+        item_type, severity = detect_type_and_severity(issue.get("labels", []))
+        milestone = (issue.get("milestone") or {}).get("title") or "В работе / Без вехи"
+        items.append({
+            "id": f"#{issue['number']}",
+            "component": repo.split("/")[1],
+            "type": item_type,
+            "severity": severity,
+            "date": target_date[:10],
+            "versions": milestone,
+            "title": issue.get("title", ""),
+            "url": issue.get("html_url", ""),
+        })
+    return items
+
+
+def _finalize_items(items: list) -> list:
+    seen_urls = set()
+    unique = []
+    for item in items:
+        if item["url"] in seen_urls:
+            continue
+        seen_urls.add(item["url"])
+        unique.append(item)
+    unique.sort(key=lambda item: item["date"], reverse=True)
+    return unique[:config.MAX_ISSUES_PER_TAB]
+
+
+def fetch_all_issues(core_repos: list, dash_repos: list):
+    """Параллельно собирает advisories и issues, возвращает 4 готовых списка для вкладок."""
+    repo_is_dash = {repo: False for repo in core_repos}
+    for repo in dash_repos:
+        repo_is_dash[repo] = True
+    repos = list(repo_is_dash)
+    groups = {False: ([], []), True: ([], [])}
+    if not repos:
+        return [], [], [], []
+
+    with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(repos) * 3)) as pool:
+        adv_futures = {repo: pool.submit(_fetch_repo_advisories, repo) for repo in repos}
+        open_futures = {repo: pool.submit(_fetch_repo_issues, repo, "open") for repo in repos}
+        closed_futures = {repo: pool.submit(_fetch_repo_issues, repo, "closed") for repo in repos}
+
+        for repo in repos:
+            adv_open, adv_closed = adv_futures[repo].result()
+            open_bucket, closed_bucket = groups[repo_is_dash[repo]]
+            open_bucket.extend(adv_open)
+            open_bucket.extend(open_futures[repo].result())
+            closed_bucket.extend(adv_closed)
+            closed_bucket.extend(closed_futures[repo].result())
+
+    core_open, core_closed = groups[False]
+    dash_open, dash_closed = groups[True]
+    return (
+        _finalize_items(core_open),
+        _finalize_items(core_closed),
+        _finalize_items(dash_open),
+        _finalize_items(dash_closed),
+    )
+
+
+def localize_report(releases: list, *item_lists: list):
+    """Переводит только итоговые записи отчёта (после отбора и обрезки)."""
+    texts = []
+    for rel in releases:
+        if rel["notes"]:
+            texts.extend(rel["notes"])
+    for items in item_lists:
+        texts.extend(item["title"] for item in items)
+    mapping = translate_many(texts)
+
+    for rel in releases:
+        if rel["notes"]:
+            rel["notes"] = [mapping.get(note, note) for note in rel["notes"]]
+        else:
+            rel["notes"] = ["Плановый выпуск исправлений и обновлений безопасности."]
+    for items in item_lists:
+        for item in items:
+            item["title"] = mapping.get(item["title"], item["title"])
 
 
 def build_support_matrix(versions, latest_by_branch):
@@ -484,29 +680,35 @@ def validate_config():
         )
 
 
+def resolve_output_dir() -> str:
+    output_dir = config.OUTPUT_DIR
+    if not os.path.isabs(output_dir):
+        output_dir = os.path.join(BASE_DIR, output_dir)
+    return output_dir
+
+
 def main():
     validate_config()
-    os.makedirs(config.OUTPUT_DIR, exist_ok=True)
+    output_dir = resolve_output_dir()
+    os.makedirs(output_dir, exist_ok=True)
     print(f"Период отчета: {config.REPORT_PERIOD_LABEL} ({config.START_DATE[:10]} — {config.END_DATE[:10]})")
 
     print("1. Сбор релизов из GitHub API...")
     releases, latest_by_branch = fetch_github_releases()
 
-    print("2. Сбор OpenSearch-Open и OpenSearch-Closed...")
+    print("2. Сбор issues и advisories из GitHub API...")
     core_repos = [repo for repo in config.RELEASE_REPOS if repo not in config.DASHBOARDS_REPOS]
-    os_open = fetch_repo_issues(core_repos, state="open")
-    os_closed = fetch_repo_issues(core_repos, state="closed")
+    os_open, os_closed, dash_open, dash_closed = fetch_all_issues(core_repos, config.DASHBOARDS_REPOS)
 
-    print("3. Сбор OpenSearchDashboard-Open и OpenSearchDashboard-Closed...")
-    dash_open = fetch_repo_issues(config.DASHBOARDS_REPOS, state="open")
-    dash_closed = fetch_repo_issues(config.DASHBOARDS_REPOS, state="closed")
+    print("3. Автоперевод итоговых записей...")
+    localize_report(releases, os_open, os_closed, dash_open, dash_closed)
 
     support_matrix = build_support_matrix(config.IN_USE_VERSIONS, latest_by_branch)
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    xlsx_file = os.path.join(config.OUTPUT_DIR, f"OpenSearch_Report_{ts}.xlsx")
-    html_file = os.path.join(config.OUTPUT_DIR, f"OpenSearch_Report_{ts}.html")
-    pdf_file = os.path.join(config.OUTPUT_DIR, f"OpenSearch_Report_{ts}.pdf")
+    xlsx_file = os.path.join(output_dir, f"OpenSearch_Report_{ts}.xlsx")
+    html_file = os.path.join(output_dir, f"OpenSearch_Report_{ts}.html")
+    pdf_file = os.path.join(output_dir, f"OpenSearch_Report_{ts}.pdf")
 
     print("4. Генерация 5-вкладочного Excel (.xlsx)...")
     export_excel_5_tabs(
@@ -521,22 +723,19 @@ def main():
 
     print("5. Генерация PDF через Jinja2 + WeasyPrint...")
     all_items = os_open + os_closed + dash_open + dash_closed
-    all_advisories = [i for i in all_items if i["type"] == "Security / CVE"]
     max_severity, max_badge = resolve_max_severity(all_items)
 
-    env = Environment(loader=FileSystemLoader("templates"))
+    env = Environment(loader=FileSystemLoader(os.path.join(BASE_DIR, "templates")))
     template = env.get_template("report_template.html")
     rendered_html = template.render(
         period=config.REPORT_PERIOD_LABEL,
         start_date=config.START_DATE[:10],
         end_date=config.END_DATE[:10],
         releases=releases,
-        advisories=all_advisories,
         os_open=os_open,
         os_closed=os_closed,
         dash_open=dash_open,
         dash_closed=dash_closed,
-        latest_by_branch=latest_by_branch,
         support_matrix=support_matrix,
         max_severity=max_severity,
         max_badge=max_badge,

@@ -29,6 +29,7 @@
    - `AUTO_PREVIOUS_MONTH` — `true` для автоматического выбора прошлого календарного месяца;
    - `START_DATE`, `END_DATE`, `REPORT_PERIOD_LABEL` — ручной период отчёта (когда `AUTO_PREVIOUS_MONTH=false`);
    - `ENABLE_AUTO_TRANSLATE` — автоперевод на русский (`true`/`false`);
+   - `TRANSLATE_REQUEST_DELAY` — пауза между запросами перевода в секундах (по умолчанию `0.3`);
    - `OUTPUT_DIR` — каталог для результатов;
    - `RELEASE_REPOS` — список всех репозиториев для сбора релизов и issues (через запятую);
    - `DASHBOARDS_REPOS` — подмножество `RELEASE_REPOS` для вкладок Dashboards;

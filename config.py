@@ -29,6 +29,16 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_float(name: str, default: float) -> float:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    try:
+        return float(value.strip())
+    except ValueError:
+        return default
+
+
 def _env_pairs(name: str) -> dict[str, str]:
     """Разбирает пары 'ключ:значение,ключ:значение' (или через '=') из переменной окружения."""
     value = os.getenv(name, "")
@@ -97,4 +107,6 @@ INITIAL_BRANCH_VERSIONS = _env_pairs("INITIAL_BRANCH_VERSIONS") or {"2": "2.19.9
 
 MAX_ISSUES_PER_TAB = _env_int("MAX_ISSUES_PER_TAB", 25)
 ENABLE_AUTO_TRANSLATE = _env_bool("ENABLE_AUTO_TRANSLATE", True)
+# Минимальная пауза между запросами к Google Translate (лимит — 5 запросов/сек)
+TRANSLATE_REQUEST_DELAY = _env_float("TRANSLATE_REQUEST_DELAY", 0.3)
 OUTPUT_DIR = os.getenv("OUTPUT_DIR", "output")
