@@ -104,7 +104,7 @@ def _translate_cached(text: str) -> str:
         _wait_translate_slot()
         try:
             return translator.translate(text[:4500]) or text
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - библиотека перевода бросает разные типы ошибок
             last_exc = exc
             if attempt < TRANSLATE_MAX_RETRIES:
                 time.sleep(min(2**attempt, 10))

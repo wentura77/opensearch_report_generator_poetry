@@ -44,6 +44,12 @@
    poetry run python generate_report.py
    ```
 
+## Тесты и линтер
+```bash
+poetry run pytest
+poetry run ruff check .
+```
+
 ## Запуск по расписанию (Cron)
 ```cron
 0 9 1 * * cd /path/to/opensearch_report_generator && /root/.local/bin/poetry run python generate_report.py >> cron.log 2>&1
