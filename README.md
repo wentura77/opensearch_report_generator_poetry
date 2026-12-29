@@ -20,12 +20,20 @@
    ```
    *(Для Linux/Ubuntu также требуются системные библиотеки для WeasyPrint: `sudo apt-get install -y libpango-1.0-0 libpangocairo-1.0-0 fonts-dejavu`).*
 
-2. Задайте токен GitHub (рекомендуется для увеличения лимита API до 5000 запросов/час):
+2. Создайте `.env` на основе примера и заполните параметры:
    ```bash
-   export GITHUB_TOKEN="ваш_токен_github"
+   cp .env.example .env
    ```
+   Основные переменные:
+   - `GITHUB_TOKEN` — токен GitHub (рекомендуется для увеличения лимита API до 5000 запросов/час);
+   - `AUTO_PREVIOUS_MONTH` — `true` для автоматического выбора прошлого календарного месяца;
+   - `START_DATE`, `END_DATE`, `REPORT_PERIOD_LABEL` — ручной период отчёта (когда `AUTO_PREVIOUS_MONTH=false`);
+   - `ENABLE_AUTO_TRANSLATE` — автоперевод на русский (`true`/`false`);
+   - `OUTPUT_DIR` — каталог для результатов.
 
-3. Настройте параметры в `config.py` (можно включить `AUTO_PREVIOUS_MONTH = True` для автоматического выбора прошлого месяца) и запустите:
+   Если `.env` отсутствует или переменная не задана, используются значения по умолчанию. Переменные окружения, заданные в системе, имеют приоритет над `.env`.
+
+3. При необходимости измените структурные настройки в `config.py` (`IN_USE_VERSIONS`, `CORE_AND_PLUGIN_REPOS`, `DASHBOARDS_REPO`, `MAX_ISSUES_PER_TAB`) и запустите:
    ```bash
    poetry run python generate_report.py
    ```
