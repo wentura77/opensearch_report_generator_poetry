@@ -190,7 +190,7 @@ class FakeClient:
             ("opensearch-project/OpenSearch-Dashboards", "closed"): [],
         }
 
-    def list_releases(self, repo):
+    def list_releases(self, repo, stop_before=None):
         return self.releases[repo]
 
     def list_security_advisories(self, repo):
@@ -217,7 +217,7 @@ def test_report_service_collects_and_splits_dashboard_groups():
 
 def test_report_service_handles_api_errors_gracefully():
     class FailingClient(FakeClient):
-        def list_releases(self, repo):
+        def list_releases(self, repo, stop_before=None):
             raise GitHubApiError("boom")
 
         def list_security_advisories(self, repo):

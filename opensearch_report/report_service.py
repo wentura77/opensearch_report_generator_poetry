@@ -224,7 +224,7 @@ class ReportService:
     def _fetch_repo_releases(self, repo: str) -> tuple[list[Release], dict[str, str]]:
         settings = self._settings
         try:
-            raw_releases = self._client.list_releases(repo)
+            raw_releases = self._client.list_releases(repo, stop_before=settings.start_dt)
         except GitHubApiError as exc:
             logger.warning("Не удалось получить релизы %s: %s", repo, exc)
             return [], {}

@@ -156,7 +156,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         start_dt=start_dt,
         end_dt=end_dt,
         report_period_label=report_period_label,
-        in_use_versions=("2.15", "2.19", "3.0", "3.3", "3.10"),
+        in_use_versions=_env_list(source, "IN_USE_VERSIONS")
+        or ("2.15", "2.19", "3.0", "3.3", "3.10"),
         github_token=source.get("GITHUB_TOKEN", ""),
         release_repos=_env_list(source, "RELEASE_REPOS"),
         dashboards_repos=_env_list(source, "DASHBOARDS_REPOS"),

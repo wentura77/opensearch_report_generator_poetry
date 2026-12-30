@@ -56,8 +56,14 @@ def test_load_settings_parses_env_and_defaults():
         "opensearch-project/OpenSearch-Dashboards",
     )
     assert settings.initial_branch_versions == {"2": "2.19.9", "3": "3.10.1"}
+    assert settings.in_use_versions == ("2.15", "2.19", "3.0", "3.3", "3.10")
     assert settings.max_issues_per_tab == 25
     assert settings.enable_auto_translate is True
+
+
+def test_load_settings_reads_in_use_versions_from_env():
+    settings = config.load_settings({**BASE_ENV, "IN_USE_VERSIONS": "2.19, 3.0"})
+    assert settings.in_use_versions == ("2.19", "3.0")
 
 
 def test_load_settings_rejects_bad_dates():

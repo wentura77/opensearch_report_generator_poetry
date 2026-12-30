@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from typing import cast
 
 import requests
@@ -51,6 +52,16 @@ def _parse_json_list(response: requests.Response) -> list[Mapping[str, object]]:
     if not isinstance(data, list):
         raise GitHubApiError("Ожидался JSON-массив от GitHub API")
     return [_as_mapping(item) for item in data if isinstance(item, dict)]
+
+
+def _is_before(value: str, boundary: datetime) -> bool:
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc) < boundary
 
 
 class GitHubClient:
@@ -162,25 +173,40 @@ class GitHubClient:
                 break
         return results
 
-    def list_releases(self, repo: str, per_page: int = 15) -> list[RawRelease]:
-        """Возвращает последние релизы репозитория (без drafts/prereleases)."""
+    def list_releases(
+        self,
+        repo: str,
+        per_page: int = 100,
+        max_pages: int = 3,
+        stop_before: datetime | None = None,
+    ) -> list[RawRelease]:
+        """Возвращает релизы репозитория постранично, пока не встретится релиз старше stop_before."""
         url = f"{GITHUB_API}/repos/{repo}/releases"
-        response = self._request(url, {"per_page": per_page})
-        if response.status_code != 200:
-            raise GitHubApiError(f"GitHub API вернул HTTP {response.status_code} для {url}")
-        raw_items = _parse_json_list(response)
-        releases = []
-        for item in raw_items:
-            if _as_bool(item, "prerelease") or _as_bool(item, "draft"):
-                continue
-            releases.append(
-                RawRelease(
-                    tag=_as_str(item, "tag_name").lstrip("v"),
-                    published_at=_as_str(item, "published_at"),
-                    html_url=_as_str(item, "html_url"),
-                    body=_as_str(item, "body"),
+        releases: list[RawRelease] = []
+        for page in range(1, max_pages + 1):
+            response = self._request(url, {"per_page": per_page, "page": page})
+            if response.status_code != 200:
+                raise GitHubApiError(f"GitHub API вернул HTTP {response.status_code} для {url}")
+            raw_items = _parse_json_list(response)
+            if not raw_items:
+                break
+            has_older_release = False
+            for item in raw_items:
+                if _as_bool(item, "prerelease") or _as_bool(item, "draft"):
+                    continue
+                published_at = _as_str(item, "published_at")
+                if stop_before is not None and _is_before(published_at, stop_before):
+                    has_older_release = True
+                releases.append(
+                    RawRelease(
+                        tag=_as_str(item, "tag_name").lstrip("v"),
+                        published_at=published_at,
+                        html_url=_as_str(item, "html_url"),
+                        body=_as_str(item, "body"),
+                    )
                 )
-            )
+            if has_older_release or len(raw_items) < per_page:
+                break
         return releases
 
     def list_security_advisories(self, repo: str) -> list[RawAdvisory]:
