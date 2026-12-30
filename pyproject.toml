@@ -21,6 +21,7 @@ packaging = "^26.4"
 ruff = ">=0.6.0"
 pytest = "^9.2.0"
 pytest-cov = "^7.1.0"
+interrogate = "^1.7.0"
 
 [build-system]
 requires = ["poetry-core>=1.9.0"]
@@ -34,3 +35,8 @@ line-length = 120
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "--cov=opensearch_report --cov=config --cov-report=term-missing --cov-fail-under=80"
+
+[tool.interrogate]
+exclude = ["tests", ".venv"]
+fail-under = 90
+verbose = 1

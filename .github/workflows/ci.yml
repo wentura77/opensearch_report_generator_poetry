@@ -33,5 +33,8 @@ jobs:
       - name: Lint
         run: poetry run ruff check .
 
+      - name: Docstring coverage
+        run: poetry run interrogate .
+
       - name: Test
         run: poetry run pytest

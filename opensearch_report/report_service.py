@@ -50,7 +50,14 @@ SEVERITY_LABELS = {
 
 
 def parse_version(version_str: str) -> tuple[int, ...]:
-    """Преобразует строку версии ('3.10.1') в кортеж чисел для корректного сравнения."""
+    """Преобразует строку версии в кортеж чисел для сравнения.
+
+    Args:
+        version_str: Строка версии, например ``3.10.1``.
+
+    Returns:
+        Кортеж целых чисел; нецифровые части заменяются нулём.
+    """
     parts = []
     for part in version_str.split("."):
         digits = "".join(ch for ch in part if ch.isdigit())
@@ -59,7 +66,14 @@ def parse_version(version_str: str) -> tuple[int, ...]:
 
 
 def parse_github_dt(value: str) -> datetime | None:
-    """Парсит ISO 8601 дату GitHub в timezone-aware UTC datetime или возвращает None."""
+    """Парсит ISO 8601 дату GitHub в timezone-aware UTC datetime.
+
+    Args:
+        value: Строка даты GitHub.
+
+    Returns:
+        Дата в UTC или ``None`` для пустой или некорректной строки.
+    """
     if not value:
         return None
     try:
@@ -72,20 +86,43 @@ def parse_github_dt(value: str) -> datetime | None:
 
 
 def in_period(value: str, start_dt: datetime, end_dt: datetime) -> bool:
-    """Проверяет, попадает ли временная метка в период включительно."""
+    """Проверяет попадание временной метки в период включительно.
+
+    Args:
+        value: Строка даты в ISO 8601.
+        start_dt: Начало периода.
+        end_dt: Конец периода.
+
+    Returns:
+        ``True``, если дата разобрана и лежит в границах периода.
+    """
     dt = parse_github_dt(value)
     return dt is not None and start_dt <= dt <= end_dt
 
 
 def sanitize_url(url: str) -> str:
-    """Пропускает только абсолютные http(s)-ссылки."""
+    """Пропускает только абсолютные HTTP(S)-ссылки.
+
+    Args:
+        url: Проверяемая ссылка.
+
+    Returns:
+        Исходная ссылка или пустая строка для небезопасных схем.
+    """
     if url.startswith(("http://", "https://")):
         return url
     return ""
 
 
 def detect_type_and_severity(labels: Sequence[str]) -> tuple[str, str]:
-    """Определяет тип и критичность issue по именам labels."""
+    """Определяет тип и критичность issue по именам labels.
+
+    Args:
+        labels: Имена labels GitHub issue.
+
+    Returns:
+        Пару «тип записи, критичность».
+    """
     names = [label.lower() for label in labels]
     item_type = "Bug"
     if any("security" in n or "cve" in n or "vulnerability" in n for n in names):
@@ -104,7 +141,14 @@ def detect_type_and_severity(labels: Sequence[str]) -> tuple[str, str]:
 
 
 def extract_release_notes(body: str) -> list[str]:
-    """Извлекает маркированные пункты changelog из тела релиза."""
+    """Извлекает маркированные пункты changelog из тела релиза.
+
+    Args:
+        body: Текст описания релиза.
+
+    Returns:
+        Список пунктов changelog без маркеров, не более лимита.
+    """
     return [
         line.strip("-* ").strip()
         for line in body.splitlines()
@@ -113,7 +157,15 @@ def extract_release_notes(body: str) -> list[str]:
 
 
 def finalize_items(items: Sequence[IssueItem], limit: int) -> list[IssueItem]:
-    """Дедуплицирует записи, сортирует по дате (новые сначала) и ограничивает количество."""
+    """Дедуплицирует, сортирует и ограничивает список записей.
+
+    Args:
+        items: Записи issues/advisories.
+        limit: Максимальное количество записей.
+
+    Returns:
+        Уникальные записи, отсортированные от новых к старым.
+    """
     seen_keys: set[str] = set()
     unique: list[IssueItem] = []
     for item in items:
@@ -127,7 +179,14 @@ def finalize_items(items: Sequence[IssueItem], limit: int) -> list[IssueItem]:
 
 
 def format_major_labels(labels: set[str]) -> str:
-    """Сортирует подписи мажорных линий: числовые по возрастанию, затем Other."""
+    """Форматирует набор подписей мажорных линий.
+
+    Args:
+        labels: Множество подписей major и/или ``Other``.
+
+    Returns:
+        Строка с числовыми major по возрастанию, затем ``Other``.
+    """
     numeric = sorted((label for label in labels if label.isdigit()), key=int)
     others = sorted(label for label in labels if not label.isdigit())
     return ", ".join([*numeric, *others])
@@ -138,10 +197,25 @@ def build_summary_items(
     unassigned: Sequence[IssueItem],
     limit: int,
 ) -> list[SummaryItem]:
-    """Строит дедуплицированную сводную таблицу Open/Closed по продукту."""
+    """Строит дедуплицированную сводную таблицу Open/Closed продукта.
+
+    Args:
+        items_by_major: Записи, сгруппированные по мажорным линиям.
+        unassigned: Записи без определённого major.
+        limit: Максимальное количество строк сводной таблицы.
+
+    Returns:
+        Отсортированные строки сводной таблицы с подписями major.
+    """
     grouped: dict[str, tuple[IssueItem, set[str]]] = {}
 
     def register(item: IssueItem, label: str) -> None:
+        """Регистрирует запись в сводной таблице и добавляет подпись major.
+
+        Args:
+            item: Запись issue или advisory.
+            label: Подпись мажорной линии или ``Other``.
+        """
         key = item.url or item.id
         if key not in grouped:
             grouped[key] = (item, set())
@@ -166,7 +240,16 @@ def build_support_matrix(
     latest_version: str,
     support_note: str = DEFAULT_SUPPORT_NOTE,
 ) -> list[SupportStatus]:
-    """Строит матрицу статуса поддержки версий одной мажорной линии продукта."""
+    """Строит матрицу статуса поддержки версий мажорной линии.
+
+    Args:
+        versions: Используемые минорные версии.
+        latest_version: Последняя известная версия линии.
+        support_note: Текст политики поддержки.
+
+    Returns:
+        Список строк матрицы поддержки.
+    """
     matrix: list[SupportStatus] = []
     for version in versions:
         major = version.split(".")[0]
@@ -194,7 +277,14 @@ def build_support_matrix(
 
 
 def resolve_max_severity(items: Sequence[IssueItem]) -> tuple[str, str]:
-    """Возвращает подпись и CSS-класс максимальной критичности по переданным записям."""
+    """Определяет максимальную критичность среди записей.
+
+    Args:
+        items: Записи issues/advisories.
+
+    Returns:
+        Пару «подпись критичности, CSS-класс бейджа».
+    """
     if not items:
         return "НЕТ ДАННЫХ", "badge-eol"
     best = "low"
@@ -206,7 +296,14 @@ def resolve_max_severity(items: Sequence[IssueItem]) -> tuple[str, str]:
 
 
 def describe_vulnerabilities(vulnerabilities: Sequence[RawVulnerability]) -> str:
-    """Формирует читаемое описание всех уязвимостей advisory."""
+    """Формирует читаемое описание всех уязвимостей advisory.
+
+    Args:
+        vulnerabilities: Список уязвимостей advisory.
+
+    Returns:
+        Строка с диапазонами и исправленными версиями.
+    """
     if not vulnerabilities:
         return "см. бюллетень (патч ожидается)"
     parts: list[str] = []
@@ -221,7 +318,12 @@ def describe_vulnerabilities(vulnerabilities: Sequence[RawVulnerability]) -> str
 
 
 def localize_report(products: Sequence[ProductReport], translator: Translator) -> None:
-    """Переводит итоговые релизы и записи всех продуктов, модифицируя модели на месте."""
+    """Переводит релизы и записи всех продуктов на месте.
+
+    Args:
+        products: Отчёты продуктов, модифицируемые in-place.
+        translator: Переводчик текстов.
+    """
     releases = [
         release
         for product in products
@@ -255,7 +357,14 @@ def localize_report(products: Sequence[ProductReport], translator: Translator) -
 
 @dataclass(slots=True)
 class RepoSnapshot:
-    """Сырые данные одного репозитория, полученные один раз для всех продуктов."""
+    """Сырые данные одного репозитория, загруженные один раз для всех продуктов.
+
+    Attributes:
+        releases: Релизы репозитория.
+        advisories: Security advisories репозитория.
+        issues_open: Открытые issues репозитория.
+        issues_closed: Закрытые issues репозитория.
+    """
 
     releases: list[RawRelease] = field(default_factory=list)
     advisories: list[RawAdvisory] = field(default_factory=list)
@@ -264,14 +373,32 @@ class RepoSnapshot:
 
 
 class RepositoryDataProvider:
-    """Параллельно загружает данные по уникальным репозиториям с кэшированием."""
+    """Параллельно загружает данные по уникальным репозиториям.
+
+    Attributes:
+        _settings: Глобальные настройки периода и параллельности.
+        _client: Клиент GitHub API.
+    """
 
     def __init__(self, settings: Settings, client: GitHubClient) -> None:
+        """Инициализирует провайдер данных репозиториев.
+
+        Args:
+            settings: Глобальные настройки отчёта.
+            client: Клиент GitHub API.
+        """
         self._settings = settings
         self._client = client
 
     def collect(self, repos: Sequence[str]) -> dict[str, RepoSnapshot]:
-        """Возвращает снимки данных для каждого уникального репозитория."""
+        """Загружает снимки данных для уникальных репозиториев.
+
+        Args:
+            repos: Список репозиториев, возможно с повторами.
+
+        Returns:
+            Словарь ``repo -> RepoSnapshot``; каждый репозиторий загружается один раз.
+        """
         unique_repos = list(dict.fromkeys(repos))
         snapshots = {repo: RepoSnapshot() for repo in unique_repos}
         if not unique_repos:
@@ -299,6 +426,14 @@ class RepositoryDataProvider:
         return snapshots
 
     def _fetch_releases(self, repo: str) -> list[RawRelease]:
+        """Загружает релизы репозитория, перехватывая ошибки GitHub API.
+
+        Args:
+            repo: Репозиторий в формате ``owner/repo``.
+
+        Returns:
+            Список релизов или пустой список при ошибке.
+        """
         try:
             return self._client.list_releases(repo, stop_before=self._settings.start_dt)
         except GitHubApiError as exc:
@@ -306,6 +441,14 @@ class RepositoryDataProvider:
             return []
 
     def _fetch_advisories(self, repo: str) -> list[RawAdvisory]:
+        """Загружает advisories репозитория, перехватывая ошибки GitHub API.
+
+        Args:
+            repo: Репозиторий в формате ``owner/repo``.
+
+        Returns:
+            Список advisories или пустой список при ошибке.
+        """
         try:
             return self._client.list_security_advisories(repo)
         except GitHubApiError as exc:
@@ -313,6 +456,15 @@ class RepositoryDataProvider:
             return []
 
     def _fetch_issues(self, repo: str, state: str) -> list[RawIssue]:
+        """Загружает issues репозитория, перехватывая ошибки GitHub API.
+
+        Args:
+            repo: Репозиторий в формате ``owner/repo``.
+            state: Состояние issues (``open`` или ``closed``).
+
+        Returns:
+            Список issues или пустой список при ошибке.
+        """
         try:
             return self._client.list_issues(repo, state, self._settings.start_date)
         except GitHubApiError as exc:
@@ -321,7 +473,14 @@ class RepositoryDataProvider:
 
 
 class ReportService:
-    """Собирает ReportData по всем продуктам через внедрённые клиент и переводчик."""
+    """Собирает многопродуктовый отчёт через внедрённые зависимости.
+
+    Attributes:
+        _settings: Глобальные настройки отчёта.
+        _products: Конфигурации продуктов.
+        _client: Клиент GitHub API.
+        _translator: Переводчик текстов.
+    """
 
     def __init__(
         self,
@@ -330,13 +489,25 @@ class ReportService:
         client: GitHubClient,
         translator: Translator,
     ) -> None:
+        """Инициализирует сервис сбора отчёта.
+
+        Args:
+            settings: Глобальные настройки отчёта.
+            products: Конфигурации продуктов.
+            client: Клиент GitHub API.
+            translator: Переводчик текстов.
+        """
         self._settings = settings
         self._products = tuple(products)
         self._client = client
         self._translator = translator
 
     def collect(self) -> ReportData:
-        """Выполняет полный цикл сбора, классификации, фильтрации и локализации данных."""
+        """Выполняет полный цикл сбора, классификации и локализации данных.
+
+        Returns:
+            Полный набор данных отчёта по всем продуктам.
+        """
         repos = [
             repo
             for product in self._products
@@ -355,6 +526,15 @@ class ReportService:
         product: ProductConfig,
         snapshots: dict[str, RepoSnapshot],
     ) -> ProductReport:
+        """Формирует отчёт одного продукта из снимков репозиториев.
+
+        Args:
+            product: Конфигурация продукта.
+            snapshots: Снимки данных по репозиториям.
+
+        Returns:
+            Отчёт продукта с мажорными линиями, релизами и сводками.
+        """
         settings = self._settings
         major_reports = {
             line.major: MajorReport(
@@ -459,6 +639,14 @@ class ReportService:
         snapshot: RepoSnapshot,
         major_reports: dict[str, MajorReport],
     ) -> None:
+        """Добавляет релизы репозитория в соответствующие мажорные линии.
+
+        Args:
+            product: Конфигурация продукта.
+            repo: Репозиторий-источник релизов.
+            snapshot: Снимок данных репозитория.
+            major_reports: Отчёты мажорных линий продукта.
+        """
         settings = self._settings
         for raw in snapshot.releases:
             if not in_period(raw.published_at, settings.start_dt, settings.end_dt):
@@ -490,6 +678,19 @@ class ReportService:
         unassigned_closed: list[IssueItem],
         seen_urls: set[str],
     ) -> None:
+        """Классифицирует advisories по мажорным линиям и статусам Open/Closed.
+
+        Args:
+            product: Конфигурация продукта.
+            repo: Репозиторий-источник advisories.
+            snapshot: Снимок данных репозитория.
+            configured_majors: Настроенные мажорные линии продукта.
+            open_by_major: Списки открытых записей по major.
+            closed_by_major: Списки закрытых записей по major.
+            unassigned_open: Открытые записи без major.
+            unassigned_closed: Закрытые записи без major.
+            seen_urls: Множество уже обработанных URL/CVE.
+        """
         settings = self._settings
         for raw in snapshot.advisories:
             if not in_period(raw.published_at, settings.start_dt, settings.end_dt):
@@ -522,6 +723,18 @@ class ReportService:
         url: str,
         majors: tuple[str, ...],
     ) -> IssueItem:
+        """Преобразует advisory в доменную запись отчёта.
+
+        Args:
+            product: Конфигурация продукта.
+            repo: Репозиторий-источник.
+            raw: Сырые данные advisory.
+            url: Проверенная ссылка на advisory.
+            majors: Мажорные линии, затронутые advisory.
+
+        Returns:
+            Запись issue/advisory для отчёта.
+        """
         return IssueItem(
             id=raw.cve_id,
             component=repo.split("/")[1],
@@ -547,6 +760,19 @@ class ReportService:
         unassigned: list[IssueItem],
         seen_urls: set[str],
     ) -> None:
+        """Классифицирует issues репозитория по мажорным линиям.
+
+        Args:
+            product: Конфигурация продукта.
+            repo: Репозиторий-источник issues.
+            snapshot: Снимок данных репозитория.
+            configured_majors: Настроенные мажорные линии продукта.
+            state: Состояние issues (``open`` или ``closed``).
+            raw_issues: Сырые issues репозитория.
+            items_by_major: Списки записей по major.
+            unassigned: Список записей без major.
+            seen_urls: Множество уже обработанных URL/issues.
+        """
         settings = self._settings
         for raw in raw_issues:
             if raw.is_pull_request:
@@ -577,6 +803,19 @@ class ReportService:
         url: str,
         majors: tuple[str, ...],
     ) -> IssueItem:
+        """Преобразует issue в доменную запись отчёта.
+
+        Args:
+            product: Конфигурация продукта.
+            repo: Репозиторий-источник.
+            raw: Сырые данные issue.
+            target_date: Дата создания или закрытия для отчёта.
+            url: Проверенная ссылка на issue.
+            majors: Мажорные линии issue.
+
+        Returns:
+            Запись issue для отчёта.
+        """
         item_type, severity = detect_type_and_severity(raw.labels)
         return IssueItem(
             id=f"#{raw.number}",

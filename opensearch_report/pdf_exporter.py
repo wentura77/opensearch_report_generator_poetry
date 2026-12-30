@@ -14,6 +14,18 @@ from opensearch_report.report_service import resolve_max_severity
 
 @dataclass(frozen=True, slots=True)
 class _MajorView:
+    """Представление мажорной линии для HTML-шаблона PDF.
+
+    Attributes:
+        major: Номер мажорной линии.
+        latest_version: Последняя известная версия линии.
+        releases: Релизы линии.
+        support_matrix: Матрица статуса поддержки.
+        open_items: Открытые записи линии.
+        closed_items: Закрытые записи линии.
+        max_severity: Подпись максимальной критичности.
+        max_badge: CSS-класс максимальной критичности.
+    """
     major: str
     latest_version: str
     releases: list[Release]
@@ -25,15 +37,38 @@ class _MajorView:
 
     @property
     def open_count(self) -> int:
+        """Возвращает количество открытых записей линии.
+
+        Returns:
+            Число открытых записей.
+        """
         return len(self.open_items)
 
     @property
     def closed_count(self) -> int:
+        """Возвращает количество закрытых записей линии.
+
+        Returns:
+            Число закрытых записей.
+        """
         return len(self.closed_items)
 
 
 @dataclass(frozen=True, slots=True)
 class _ProductView:
+    """Представление продукта для HTML-шаблона PDF.
+
+    Attributes:
+        key: Ключ продукта.
+        title: Отображаемое название продукта.
+        majors: Представления мажорных линий.
+        unassigned_open: Нераспределённые открытые записи.
+        unassigned_closed: Нераспределённые закрытые записи.
+        unassigned_max_severity: Максимальная критичность записей Other.
+        unassigned_max_badge: CSS-класс критичности записей Other.
+        summary_open: Сводные открытые записи продукта.
+        summary_closed: Сводные закрытые записи продукта.
+    """
     key: str
     title: str
     majors: list[_MajorView]
@@ -46,10 +81,23 @@ class _ProductView:
 
     @property
     def has_unassigned(self) -> bool:
+        """Проверяет наличие нераспределённых записей продукта.
+
+        Returns:
+            ``True``, если есть открытые или закрытые записи Other.
+        """
         return bool(self.unassigned_open or self.unassigned_closed)
 
 
 def _build_views(data: ReportData) -> list[_ProductView]:
+    """Преобразует доменные модели отчёта в представления для шаблона.
+
+    Args:
+        data: Полный набор данных отчёта.
+
+    Returns:
+        Список представлений продуктов.
+    """
     views: list[_ProductView] = []
     for product in data.products:
         major_views: list[_MajorView] = []
@@ -91,7 +139,17 @@ def render_report_html(
     templates_dir: str | Path,
     generated_at: str | None = None,
 ) -> str:
-    """Рендерит HTML-бюллетень с включённым autoescape для защиты от инъекций."""
+    """Рендерит HTML-бюллетень через Jinja2 с включённым autoescape.
+
+    Args:
+        data: Полный набор данных отчёта.
+        settings: Глобальные настройки отчёта.
+        templates_dir: Каталог с HTML-шаблонами.
+        generated_at: Необязательная подпись времени генерации.
+
+    Returns:
+        Готовый HTML-документ.
+    """
     max_severity, max_badge = resolve_max_severity(data.all_items())
     env = Environment(
         loader=FileSystemLoader(str(templates_dir)),
@@ -118,7 +176,18 @@ def export_pdf(
     settings: Settings,
     templates_dir: str | Path,
 ) -> None:
-    """Сохраняет HTML и сгенерированный из него PDF-файл."""
+    """Сохраняет HTML-бюллетень и сгенерированный из него PDF-файл.
+
+    Args:
+        html_path: Путь для сохранения HTML.
+        pdf_path: Путь для сохранения PDF.
+        data: Полный набор данных отчёта.
+        settings: Глобальные настройки отчёта.
+        templates_dir: Каталог с HTML-шаблонами.
+
+    Raises:
+        OSError: Если не удалось записать HTML или PDF-файл.
+    """
     rendered = render_report_html(data, settings, templates_dir)
     Path(html_path).write_text(rendered, encoding="utf-8")
     weasyprint.HTML(filename=str(html_path)).write_pdf(str(pdf_path))

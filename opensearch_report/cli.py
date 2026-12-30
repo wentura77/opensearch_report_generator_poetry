@@ -18,13 +18,29 @@ logger = logging.getLogger(__name__)
 
 
 def resolve_output_dir(settings: Settings) -> Path:
-    """Возвращает абсолютный путь к каталогу результатов (относительный — от корня проекта)."""
+    """Возвращает абсолютный путь к каталогу результатов.
+
+    Args:
+        settings: Глобальные настройки отчёта.
+
+    Returns:
+        Абсолютный путь; относительный путь разрешается от корня проекта.
+    """
     output_dir = Path(settings.output_dir)
     return output_dir if output_dir.is_absolute() else BASE_DIR / output_dir
 
 
 def run(settings: Settings, products: tuple[ProductConfig, ...]) -> None:
-    """Выполняет полный цикл генерации отчёта для заданных настроек и продуктов."""
+    """Выполняет полный цикл генерации отчёта.
+
+    Args:
+        settings: Глобальные настройки отчёта.
+        products: Конфигурации продуктов и их мажорных линий.
+
+    Raises:
+        GitHubApiError: При ошибке обращения к GitHub API.
+        OSError: При ошибке записи итоговых файлов.
+    """
     output_dir = resolve_output_dir(settings)
     output_dir.mkdir(parents=True, exist_ok=True)
     logger.info(
@@ -64,7 +80,11 @@ def run(settings: Settings, products: tuple[ProductConfig, ...]) -> None:
 
 
 def main() -> None:
-    """Точка входа CLI с централизованной обработкой доменных ошибок."""
+    """Запускает CLI с централизованной обработкой доменных ошибок.
+
+    Raises:
+        SystemExit: С кодом ``1`` при ошибке конфигурации или генерации.
+    """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
         settings = load_settings()

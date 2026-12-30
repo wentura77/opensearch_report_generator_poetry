@@ -24,7 +24,14 @@ DEFAULT_IN_USE_VERSIONS = ("2.15", "2.19", "3.0", "3.3", "3.10")
 
 @dataclass(frozen=True, slots=True)
 class MajorLineConfig:
-    """Конфигурация одной мажорной линии продукта."""
+    """Конфигурация одной мажорной линии продукта.
+
+    Attributes:
+        major: Номер мажорной линии.
+        initial_latest: Начальная последняя версия линии.
+        used_versions: Используемые минорные версии для матрицы поддержки.
+        support_note: Текст политики поддержки линии.
+    """
 
     major: str
     initial_latest: str
@@ -34,7 +41,16 @@ class MajorLineConfig:
 
 @dataclass(frozen=True, slots=True)
 class ProductConfig:
-    """Конфигурация продукта, его репозиториев и мажорных линий."""
+    """Конфигурация продукта, его репозиториев и мажорных линий.
+
+    Attributes:
+        key: Уникальный ключ продукта.
+        title: Отображаемое название продукта.
+        sheet_prefix: Префикс листов Excel.
+        release_repos: Репозитории для сбора данных.
+        tracking_repo: Репозиторий для отслеживания последних версий.
+        majors: Конфигурации мажорных линий.
+    """
 
     key: str
     title: str
@@ -44,15 +60,35 @@ class ProductConfig:
     majors: tuple[MajorLineConfig, ...]
 
     def major_map(self) -> dict[str, MajorLineConfig]:
-        """Возвращает отображение major -> конфигурация линии."""
+        """Возвращает отображение номера major в конфигурацию линии.
+
+        Returns:
+            Словарь ``major -> MajorLineConfig``.
+        """
         return {line.major: line for line in self.majors}
 
 
 def _split_list(value: str) -> tuple[str, ...]:
+    """Разбирает строку со списком значений через запятую.
+
+    Args:
+        value: Строка списка, например ``a, b, c``.
+
+    Returns:
+        Кортеж непустых обрезанных значений.
+    """
     return tuple(item.strip() for item in value.split(",") if item.strip())
 
 
 def _parse_pairs(value: str) -> dict[str, str]:
+    """Разбирает строку пар ``ключ:значение`` или ``ключ=значение``.
+
+    Args:
+        value: Строка пар через запятую.
+
+    Returns:
+        Словарь разобранных пар.
+    """
     result: dict[str, str] = {}
     for item in value.split(","):
         item = item.strip()
@@ -67,6 +103,17 @@ def _parse_pairs(value: str) -> dict[str, str]:
 
 
 def _load_yaml(path: Path) -> object:
+    """Читает и разбирает YAML-файл.
+
+    Args:
+        path: Путь к YAML-файлу.
+
+    Returns:
+        Разобранная структура YAML.
+
+    Raises:
+        ConfigError: При ошибке чтения файла или синтаксиса YAML.
+    """
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -78,6 +125,16 @@ def _load_yaml(path: Path) -> object:
 
 
 def _as_str(value: object, label: str, errors: list[str]) -> str:
+    """Проверяет, что значение является непустой строкой.
+
+    Args:
+        value: Проверяемое значение.
+        label: Путь поля для сообщения об ошибке.
+        errors: Список ошибок валидации для пополнения.
+
+    Returns:
+        Обрезанная строка или пустая строка при ошибке.
+    """
     if isinstance(value, str) and value.strip():
         return value.strip()
     errors.append(f"{label}: ожидается непустая строка")
@@ -90,6 +147,17 @@ def _parse_major_line(
     product_key: str,
     errors: list[str],
 ) -> MajorLineConfig:
+    """Разбирает и валидирует конфигурацию одной мажорной линии.
+
+    Args:
+        major_key: Ключ major из YAML.
+        raw_line: Сырое значение линии из YAML.
+        product_key: Ключ продукта для сообщений об ошибках.
+        errors: Список ошибок валидации для пополнения.
+
+    Returns:
+        Конфигурация мажорной линии; при ошибках содержит пустые поля.
+    """
     major = str(major_key).strip()
     prefix = f"products[{product_key}].majors[{major}]"
     if not isinstance(raw_line, dict):
@@ -126,6 +194,16 @@ def _parse_major_line(
 
 
 def _parse_product(index: int, raw_product: object, errors: list[str]) -> ProductConfig | None:
+    """Разбирает и валидирует конфигурацию одного продукта.
+
+    Args:
+        index: Индекс продукта в списке YAML.
+        raw_product: Сырое значение продукта из YAML.
+        errors: Список ошибок валидации для пополнения.
+
+    Returns:
+        Конфигурация продукта или ``None``, если элемент не является объектом.
+    """
     if not isinstance(raw_product, dict):
         errors.append(f"products[{index}]: ожидается объект")
         return None
@@ -175,7 +253,17 @@ def _parse_product(index: int, raw_product: object, errors: list[str]) -> Produc
 
 
 def parse_products_data(data: object) -> tuple[ProductConfig, ...]:
-    """Разбирает уже загруженную YAML-структуру в список ProductConfig."""
+    """Разбирает загруженную YAML-структуру в список конфигураций продуктов.
+
+    Args:
+        data: Разобранное содержимое ``products.yaml``.
+
+    Returns:
+        Кортеж конфигураций продуктов.
+
+    Raises:
+        ConfigError: Если структура верхнего уровня или поля некорректны.
+    """
     errors: list[str] = []
     if not isinstance(data, dict):
         raise ConfigError("products.yaml: ожидается объект верхнего уровня с ключом products")
@@ -194,7 +282,14 @@ def parse_products_data(data: object) -> tuple[ProductConfig, ...]:
 
 
 def validate_products(products: tuple[ProductConfig, ...]) -> None:
-    """Проверяет согласованность продуктов, репозиториев, линий и имён листов Excel."""
+    """Проверяет согласованность продуктов, репозиториев, линий и имён листов.
+
+    Args:
+        products: Конфигурации продуктов для проверки.
+
+    Raises:
+        ConfigError: Если найдена хотя бы одна ошибка валидации.
+    """
     errors: list[str] = []
     if not products:
         errors.append("не задан ни один продукт")
@@ -291,6 +386,14 @@ def _validate_sheet_title(
     seen_titles: set[str],
     errors: list[str],
 ) -> None:
+    """Проверяет длину и уникальность имени листа Excel.
+
+    Args:
+        title: Имя листа.
+        product_label: Подпись продукта для сообщения об ошибке.
+        seen_titles: Множество уже встреченных имён в нижнем регистре.
+        errors: Список ошибок валидации для пополнения.
+    """
     if len(title) > MAX_SHEET_TITLE_LENGTH:
         errors.append(
             f"{product_label}: имя листа Excel '{title}' длиннее {MAX_SHEET_TITLE_LENGTH} символов"
@@ -302,6 +405,14 @@ def _validate_sheet_title(
 
 
 def _legacy_products(source: Mapping[str, str]) -> tuple[ProductConfig, ...] | None:
+    """Строит конфигурацию продуктов из устаревших переменных окружения.
+
+    Args:
+        source: Отображение переменных окружения.
+
+    Returns:
+        Кортеж конфигураций продуктов или ``None``, если ``RELEASE_REPOS`` не задан.
+    """
     release_repos = _split_list(source.get("RELEASE_REPOS", ""))
     if not release_repos:
         return None
@@ -368,7 +479,19 @@ def load_products(
     settings: Settings,
     env: Mapping[str, str] | None = None,
 ) -> tuple[ProductConfig, ...]:
-    """Загружает продукты из PRODUCTS_FILE или строит legacy-конфиг из env."""
+    """Загружает продукты из файла ``PRODUCTS_FILE`` или legacy-окружения.
+
+    Args:
+        settings: Глобальные настройки с путём к файлу продуктов.
+        env: Отображение переменных окружения; по умолчанию ``os.environ``.
+
+    Returns:
+        Кортеж валидированных конфигураций продуктов.
+
+    Raises:
+        ConfigError: Если файл не найден и legacy-настройки отсутствуют,
+            либо конфигурация не прошла валидацию.
+    """
     source = os.environ if env is None else env
     path = Path(settings.products_file)
     if not path.is_absolute():

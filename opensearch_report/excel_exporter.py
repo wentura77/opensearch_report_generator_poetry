@@ -12,9 +12,32 @@ from opensearch_report.report_service import resolve_max_severity
 
 
 class _Styles:
-    """Набор переиспользуемых стилей Excel."""
+    """Набор переиспользуемых стилей для оформления книги Excel.
+
+    Attributes:
+        border: Граница ячеек таблиц.
+        fill_banner: Заливка верхнего баннера.
+        fill_hdr: Заливка строки заголовков.
+        fill_high: Заливка критичных и высоких рисков.
+        fill_med: Заливка средних рисков.
+        fill_ok: Заливка статуса поддержки.
+        fill_eol: Заливка неподдерживаемых версий.
+        font_banner: Шрифт баннера.
+        font_hdr: Шрифт заголовков таблиц.
+        font_subhdr: Шрифт подзаголовков разделов.
+        font_body: Базовый шрифт содержимого.
+        font_link: Шрифт гиперссылок.
+        font_high: Шрифт высоких рисков.
+        font_medium: Шрифт средних рисков.
+        font_ok: Шрифт статуса поддержки.
+    """
 
     def __init__(self) -> None:
+        """Инициализирует набор стилей Excel.
+
+        Returns:
+            ``None``.
+        """
         thin = Side(style="thin", color="CBD5E1")
         self.border = Border(left=thin, right=thin, top=thin, bottom=thin)
         self.fill_banner = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
@@ -34,6 +57,14 @@ class _Styles:
 
 
 def _style_header_row(ws, row_idx: int, col_count: int, styles: _Styles) -> None:
+    """Применяет стиль заголовка к строке листа.
+
+    Args:
+        ws: Лист Excel.
+        row_idx: Номер строки заголовка.
+        col_count: Количество столбцов таблицы.
+        styles: Набор стилей книги.
+    """
     for col_idx in range(1, col_count + 1):
         cell = ws.cell(row=row_idx, column=col_idx)
         cell.font = styles.font_hdr
@@ -42,6 +73,14 @@ def _style_header_row(ws, row_idx: int, col_count: int, styles: _Styles) -> None
 
 
 def _style_body_row(ws, row_idx: int, col_count: int, styles: _Styles) -> None:
+    """Применяет базовый стиль и перенос текста к строке данных.
+
+    Args:
+        ws: Лист Excel.
+        row_idx: Номер строки данных.
+        col_count: Количество столбцов таблицы.
+        styles: Набор стилей книги.
+    """
     for col_idx in range(1, col_count + 1):
         cell = ws.cell(row=row_idx, column=col_idx)
         cell.font = styles.font_body
@@ -50,6 +89,14 @@ def _style_body_row(ws, row_idx: int, col_count: int, styles: _Styles) -> None:
 
 
 def _build_overview(ws, data: ReportData, settings: Settings, styles: _Styles) -> None:
+    """Заполняет лист ``Overview`` сводкой по продуктам и статусу поддержки.
+
+    Args:
+        ws: Целевой лист книги.
+        data: Полный набор данных отчёта.
+        settings: Глобальные настройки отчёта.
+        styles: Набор стилей книги.
+    """
     ws.title = "Overview"
     ws.views.sheetView[0].showGridLines = True
     ws.merge_cells("A1:F1")
@@ -125,6 +172,13 @@ def _build_overview(ws, data: ReportData, settings: Settings, styles: _Styles) -
 
 
 def _build_support_section(ws, data: ReportData, styles: _Styles) -> None:
+    """Добавляет на лист ``Overview`` таблицу статуса поддержки версий.
+
+    Args:
+        ws: Лист ``Overview``.
+        data: Полный набор данных отчёта.
+        styles: Набор стилей книги.
+    """
     start_row = ws.max_row + 2
     ws.cell(
         row=start_row,
@@ -149,6 +203,14 @@ def _build_support_section(ws, data: ReportData, styles: _Styles) -> None:
 
 
 def _style_support_row(ws, row_idx: int, item: SupportStatus, styles: _Styles) -> None:
+    """Оформляет строку матрицы поддержки.
+
+    Args:
+        ws: Лист Excel.
+        row_idx: Номер строки.
+        item: Строка статуса поддержки.
+        styles: Набор стилей книги.
+    """
     for col_idx in range(1, 6):
         cell = ws.cell(row=row_idx, column=col_idx)
         cell.border = styles.border
@@ -164,6 +226,13 @@ def _style_support_row(ws, row_idx: int, item: SupportStatus, styles: _Styles) -
 
 
 def _build_releases_sheet(wb: openpyxl.Workbook, data: ReportData, styles: _Styles) -> None:
+    """Создаёт лист ``Releases`` с релизами всех продуктов.
+
+    Args:
+        wb: Книга Excel.
+        data: Полный набор данных отчёта.
+        styles: Набор стилей книги.
+    """
     ws = wb.create_sheet("Releases")
     ws.views.sheetView[0].showGridLines = True
     ws.freeze_panes = "A2"
@@ -218,6 +287,15 @@ def _populate_summary_tab(
     date_column_name: str,
     styles: _Styles,
 ) -> None:
+    """Создаёт сводную вкладку Open или Closed для продукта.
+
+    Args:
+        wb: Книга Excel.
+        title: Имя создаваемого листа.
+        entries: Строки сводной таблицы.
+        date_column_name: Заголовок столбца даты.
+        styles: Набор стилей книги.
+    """
     ws = wb.create_sheet(title)
     ws.views.sheetView[0].showGridLines = True
     ws.freeze_panes = "A2"
@@ -261,6 +339,15 @@ def _populate_summary_tab(
 
 
 def _style_issue_row(get_cell, row_idx: int, col_count: int, item: IssueItem, styles: _Styles) -> None:
+    """Оформляет строку сводной таблицы issues/advisories.
+
+    Args:
+        get_cell: Функция получения ячейки листа.
+        row_idx: Номер строки.
+        col_count: Количество столбцов таблицы.
+        item: Запись issue или advisory.
+        styles: Набор стилей книги.
+    """
     for col_idx in range(1, col_count + 1):
         cell = get_cell(row=row_idx, column=col_idx)
         cell.border = styles.border
@@ -283,7 +370,19 @@ def _style_issue_row(get_cell, row_idx: int, col_count: int, item: IssueItem, st
 
 
 def export_excel(path: str | Path, data: ReportData, settings: Settings) -> None:
-    """Сохраняет многопродуктовый ReportData в Excel-книгу со сводными вкладками."""
+    """Сохраняет данные отчёта в Excel-книгу.
+
+    В книгу добавляются листы ``Overview``, ``Releases`` и по два сводных
+    листа Open/Closed для каждого продукта.
+
+    Args:
+        path: Путь для сохранения файла ``.xlsx``.
+        data: Полный набор данных отчёта.
+        settings: Глобальные настройки отчёта.
+
+    Raises:
+        OSError: Если не удалось записать файл.
+    """
     wb = openpyxl.Workbook()
     styles = _Styles()
     _build_overview(wb.active, data, settings, styles)

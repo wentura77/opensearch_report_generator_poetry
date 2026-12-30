@@ -16,7 +16,14 @@ RANGE_SPLIT_PATTERN = re.compile(r",|\s+(?=[<>]=?)")
 
 
 def major_of_version(version: str) -> str:
-    """Возвращает номер мажорной версии из строки версии или пустую строку."""
+    """Возвращает номер мажорной версии из строки версии.
+
+    Args:
+        version: Строка версии, например ``v3.10.1``.
+
+    Returns:
+        Номер мажорной версии или пустая строка при ошибке разбора.
+    """
     match = re.match(r"^[vV]?(\d+)", (version or "").strip())
     return match.group(1) if match else ""
 
@@ -30,8 +37,15 @@ def extract_issue_majors(
 
     Milestone имеет приоритет. Если milestone содержит версию, labels не
     рассматриваются. Если в labels найдено несколько мажорных линий, issue
-    относится ко всем ним (например, backport в 2.x и 3.x). Пустой кортеж
-    означает, что запись не удалось отнести к настроенным линиям продукта.
+    относится ко всем ним (например, backport в 2.x и 3.x).
+
+    Args:
+        milestone: Название milestone issue.
+        labels: Имена labels issue.
+        configured_majors: Настроенные мажорные линии продукта.
+
+    Returns:
+        Кортеж настроенных мажорных линий; пустой кортеж означает ``Other``.
     """
     configured = {str(major) for major in configured_majors}
     milestone_match = MILESTONE_VERSION_PATTERN.search(milestone or "")
@@ -49,6 +63,14 @@ def extract_issue_majors(
 
 
 def _parse_comparators(vulnerable_range: str) -> list[tuple[str, Version]] | None:
+    """Разбирает строку диапазона уязвимых версий на компараторы.
+
+    Args:
+        vulnerable_range: Диапазон вида ``>= 2.0.0, < 2.19.1``.
+
+    Returns:
+        Список пар «оператор, версия» или ``None`` при ошибке разбора.
+    """
     text = (vulnerable_range or "").strip()
     if not text:
         return None
@@ -70,6 +92,15 @@ def _parse_comparators(vulnerable_range: str) -> list[tuple[str, Version]] | Non
 
 
 def _constraints_intersect_major(comparators: Sequence[tuple[str, Version]], major: str) -> bool:
+    """Проверяет пересечение набора компараторов с диапазоном мажорной линии.
+
+    Args:
+        comparators: Разобранные компараторы диапазона.
+        major: Номер мажорной линии.
+
+    Returns:
+        ``True``, если существует версия в диапазоне, принадлежащая major.
+    """
     if not major.isdigit():
         return False
     major_number = int(major)
@@ -84,6 +115,12 @@ def _constraints_intersect_major(comparators: Sequence[tuple[str, Version]], maj
     exact: Version | None = None
 
     def update_lower(version: Version, inclusive: bool) -> None:
+        """Обновляет самую строгую нижнюю границу диапазона.
+
+        Args:
+            version: Версия границы.
+            inclusive: Включается ли граница в диапазон.
+        """
         nonlocal lower
         if lower is None or version > lower[0]:
             lower = (version, inclusive)
@@ -91,6 +128,12 @@ def _constraints_intersect_major(comparators: Sequence[tuple[str, Version]], maj
             lower = (version, lower[1] and inclusive)
 
     def update_upper(version: Version, inclusive: bool) -> None:
+        """Обновляет самую строгую верхнюю границу диапазона.
+
+        Args:
+            version: Версия границы.
+            inclusive: Включается ли граница в диапазон.
+        """
         nonlocal upper
         if upper is None or version < upper[0]:
             upper = (version, inclusive)
@@ -140,7 +183,15 @@ def affected_majors_for_range(
     vulnerable_range: str,
     configured_majors: Sequence[str],
 ) -> tuple[str, ...] | None:
-    """Возвращает настроенные major, пересекающиеся с диапазоном, или None при ошибке парсинга."""
+    """Возвращает настроенные major, пересекающиеся с диапазоном уязвимости.
+
+    Args:
+        vulnerable_range: Диапазон уязвимых версий.
+        configured_majors: Настроенные мажорные линии продукта.
+
+    Returns:
+        Кортеж подходящих major или ``None``, если диапазон не распознан.
+    """
     comparators = _parse_comparators(vulnerable_range)
     if comparators is None:
         return None
@@ -150,7 +201,15 @@ def affected_majors_for_range(
 
 
 def range_intersects_major(vulnerable_range: str, major: str) -> bool | None:
-    """Проверяет пересечение диапазона с одной мажорной линией (None — диапазон не распознан)."""
+    """Проверяет пересечение диапазона уязвимости с одной мажорной линией.
+
+    Args:
+        vulnerable_range: Диапазон уязвимых версий.
+        major: Номер мажорной линии.
+
+    Returns:
+        ``True`` или ``False``, либо ``None`` при неразбираемом диапазоне.
+    """
     comparators = _parse_comparators(vulnerable_range)
     if comparators is None:
         return None
@@ -161,11 +220,18 @@ def advisory_major_states(
     vulnerabilities: Sequence[RawVulnerability],
     configured_majors: Sequence[str],
 ) -> dict[str, bool]:
-    """Возвращает major -> is_closed для advisory по всем его уязвимостям.
+    """Возвращает статус advisory для каждой затронутой мажорной линии.
 
     Advisory считается закрытым для линии, только если все затрагивающие её
     уязвимости имеют исправленную версию. Если диапазон не парсится,
-    используется major из first_patched_version.
+    используется major из ``first_patched_version``.
+
+    Args:
+        vulnerabilities: Уязвимости внутри advisory.
+        configured_majors: Настроенные мажорные линии продукта.
+
+    Returns:
+        Словарь ``major -> is_closed`` в порядке настроенных линий.
     """
     configured = set(configured_majors)
     flags_by_major: dict[str, list[bool]] = {}
@@ -186,7 +252,14 @@ def advisory_major_states(
 
 
 def advisory_is_closed(vulnerabilities: Sequence[RawVulnerability]) -> bool:
-    """Общее состояние advisory вне привязки к major: закрыт, если есть патч у всех уязвимостей."""
+    """Определяет общий статус закрытия advisory вне привязки к major.
+
+    Args:
+        vulnerabilities: Уязвимости внутри advisory.
+
+    Returns:
+        ``True``, если уязвимости есть и у всех указана исправленная версия.
+    """
     return bool(vulnerabilities) and all(
         bool(vulnerability.first_patched_version) for vulnerability in vulnerabilities
     )

@@ -35,7 +35,25 @@ MONTHS_RU = (
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    """Проверенные глобальные настройки запуска отчёта."""
+    """Глобальные настройки запуска отчёта.
+
+    Attributes:
+        start_date: Начало отчётного периода в ISO 8601 UTC.
+        end_date: Конец отчётного периода в ISO 8601 UTC.
+        start_dt: Начало периода как timezone-aware datetime.
+        end_dt: Конец периода как timezone-aware datetime.
+        report_period_label: Человекочитаемая подпись периода.
+        report_title: Заголовок отчёта для Excel и PDF.
+        github_token: Токен доступа к GitHub API.
+        products_file: Путь к файлу описания продуктов.
+        max_issues_per_tab: Лимит записей в сводной таблице продукта.
+        enable_auto_translate: Флаг автоматического перевода текстов.
+        translate_request_delay: Пауза между запросами перевода в секундах.
+        output_dir: Каталог для сохранения результатов.
+        max_workers: Число потоков для запросов к GitHub API.
+        translate_workers: Число потоков для перевода.
+        request_timeout: Таймаут HTTP-запроса в секундах.
+    """
 
     start_date: str
     end_date: str
@@ -55,6 +73,16 @@ class Settings:
 
 
 def _env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
+    """Читает булево значение из переменных окружения.
+
+    Args:
+        env: Отображение переменных окружения.
+        name: Имя переменной.
+        default: Значение при отсутствии переменной.
+
+    Returns:
+        Истина для значений ``1``, ``true``, ``yes``, ``on``; иначе ложь.
+    """
     value = env.get(name)
     if value is None:
         return default
@@ -62,6 +90,16 @@ def _env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
 
 
 def _env_int(env: Mapping[str, str], name: str, default: int) -> int:
+    """Читает целое число из переменных окружения.
+
+    Args:
+        env: Отображение переменных окружения.
+        name: Имя переменной.
+        default: Значение при отсутствии или некорректном формате.
+
+    Returns:
+        Разобранное целое число или значение по умолчанию.
+    """
     value = env.get(name)
     if value is None:
         return default
@@ -72,6 +110,16 @@ def _env_int(env: Mapping[str, str], name: str, default: int) -> int:
 
 
 def _env_float(env: Mapping[str, str], name: str, default: float) -> float:
+    """Читает число с плавающей точкой из переменных окружения.
+
+    Args:
+        env: Отображение переменных окружения.
+        name: Имя переменной.
+        default: Значение при отсутствии или некорректном формате.
+
+    Returns:
+        Разобранное число или значение по умолчанию.
+    """
     value = env.get(name)
     if value is None:
         return default
@@ -82,6 +130,17 @@ def _env_float(env: Mapping[str, str], name: str, default: float) -> float:
 
 
 def _parse_iso_utc(value: str) -> datetime:
+    """Преобразует ISO 8601 строку в timezone-aware datetime в UTC.
+
+    Args:
+        value: Строка даты и времени, допускающая суффикс ``Z``.
+
+    Returns:
+        Дата и время в часовом поясе UTC.
+
+    Raises:
+        ValueError: Если строку невозможно разобрать как ISO 8601.
+    """
     dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
@@ -89,7 +148,14 @@ def _parse_iso_utc(value: str) -> datetime:
 
 
 def get_previous_month_range(now: datetime | None = None) -> tuple[str, str, str]:
-    """Вычисляет границы предыдущего календарного месяца в UTC и русскую подпись периода."""
+    """Вычисляет границы предыдущего календарного месяца в UTC и подпись периода.
+
+    Args:
+        now: Опорный момент времени; по умолчанию используется текущее время UTC.
+
+    Returns:
+        Кортеж из начала периода, конца периода и русской подписи месяца.
+    """
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
@@ -107,7 +173,17 @@ def get_previous_month_range(now: datetime | None = None) -> tuple[str, str, str
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
-    """Создаёт глобальные Settings из переменных окружения (или переданного отображения)."""
+    """Создаёт глобальные настройки из переменных окружения.
+
+    Args:
+        env: Отображение переменных окружения; по умолчанию ``os.environ``.
+
+    Returns:
+        Заполненный экземпляр ``Settings``.
+
+    Raises:
+        ConfigError: Если даты начала или конца периода некорректны.
+    """
     source = os.environ if env is None else env
     if _env_bool(source, "AUTO_PREVIOUS_MONTH", False):
         start_date, end_date, report_period_label = get_previous_month_range()
@@ -144,7 +220,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
 
 def validate_settings(settings: Settings) -> None:
-    """Проверяет глобальные настройки и выбрасывает ConfigError со списком проблем."""
+    """Проверяет согласованность глобальных настроек.
+
+    Args:
+        settings: Экземпляр настроек для проверки.
+
+    Raises:
+        ConfigError: Если найдена хотя бы одна ошибка валидации.
+    """
     errors: list[str] = []
 
     if settings.start_dt > settings.end_dt:

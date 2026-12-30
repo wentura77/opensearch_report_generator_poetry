@@ -21,14 +21,32 @@ MAX_RETRIES = 3
 
 
 def _default_translator_factory():
+    """Создаёт переводчик Google Translate с английского на русский.
+
+    Returns:
+        Экземпляр ``GoogleTranslator``.
+    """
     return GoogleTranslator(source="en", target="ru")
 
 
 class Translator:
-    """Переводит тексты с ограничением частоты запросов к Google Translate.
+    """Потокобезопасный переводчик с троттлингом, кэшем и ретраями.
 
-    Экземпляр можно безопасно использовать из нескольких потоков: каждый поток
-    получает свой объект переводчика, а слоты запросов резервируются под lock.
+    Каждый поток получает собственный объект переводчика, а слоты запросов
+    резервируются под блокировкой.
+
+    Attributes:
+        _enabled: Флаг активности перевода.
+        _request_delay: Минимальная пауза между запросами в секундах.
+        _workers: Максимальное число потоков перевода.
+        _factory: Фабрика объекта переводчика.
+        _translator_local: Thread-local хранилище переводчиков.
+        _rate_lock: Блокировка резервирования слота запроса.
+        _last_request_ts: Время последнего запланированного запроса.
+        _cache: Кэш переводов.
+        _cache_lock: Блокировка кэша.
+        _warn_lock: Блокировка предупреждения о недоступности.
+        _is_unavailable_warned: Флаг уже выданного предупреждения.
     """
 
     def __init__(
@@ -38,6 +56,14 @@ class Translator:
         workers: int = 4,
         translator_factory: Callable[[], object] | None = None,
     ) -> None:
+        """Инициализирует переводчик.
+
+        Args:
+            enabled: Включать ли перевод.
+            request_delay: Минимальная пауза между запросами в секундах.
+            workers: Максимальное число потоков перевода.
+            translator_factory: Необязательная фабрика переводчика для тестов.
+        """
         self._enabled = enabled and (translator_factory is not None or HAS_TRANSLATOR)
         self._request_delay = max(request_delay, 0.0)
         self._workers = max(workers, 1)
@@ -51,6 +77,11 @@ class Translator:
         self._is_unavailable_warned = False
 
     def _get_translator(self):
+        """Возвращает thread-local объект переводчика, создавая его при необходимости.
+
+        Returns:
+            Объект переводчика текущего потока.
+        """
         translator = getattr(self._translator_local, "translator", None)
         if translator is None:
             translator = self._factory()
@@ -58,6 +89,7 @@ class Translator:
         return translator
 
     def _wait_slot(self) -> None:
+        """Ожидает разрешённый слот для следующего запроса перевода."""
         with self._rate_lock:
             now = time.monotonic()
             scheduled = max(now, self._last_request_ts + self._request_delay)
@@ -67,6 +99,11 @@ class Translator:
             time.sleep(wait_seconds)
 
     def _warn_unavailable(self, error: Exception) -> None:
+        """Однократно логирует недоступность сервиса перевода.
+
+        Args:
+            error: Исключение, вызвавшее недоступность перевода.
+        """
         with self._warn_lock:
             if self._is_unavailable_warned:
                 return
@@ -77,6 +114,14 @@ class Translator:
         )
 
     def _translate_with_retries(self, text: str) -> str:
+        """Переводит текст с повторными попытками.
+
+        Args:
+            text: Исходный текст.
+
+        Returns:
+            Переведённый текст или исходный текст при исчерпании попыток.
+        """
         translator = self._get_translator()
         last_error: Exception | None = None
         for attempt in range(1, MAX_RETRIES + 1):
@@ -92,7 +137,14 @@ class Translator:
         return text
 
     def translate_text(self, text: str) -> str:
-        """Переводит строку, возвращает исходный текст при отключённом/недоступном переводе."""
+        """Переводит строку с использованием кэша.
+
+        Args:
+            text: Исходный текст.
+
+        Returns:
+            Переведённый текст или исходный при отключённом/недоступном переводе.
+        """
         if not self._enabled or not text:
             return text
         with self._cache_lock:
@@ -107,7 +159,14 @@ class Translator:
         return translated
 
     def translate_many(self, texts: Sequence[str]) -> dict[str, str]:
-        """Переводит уникальные тексты параллельно; возвращает словарь оригинал -> перевод."""
+        """Переводит уникальные непустые тексты параллельно.
+
+        Args:
+            texts: Последовательность текстов для перевода.
+
+        Returns:
+            Словарь ``оригинал -> перевод``; пустой словарь при отключённом переводе.
+        """
         if not self._enabled:
             return {}
         unique = list(dict.fromkeys(text for text in texts if text))
