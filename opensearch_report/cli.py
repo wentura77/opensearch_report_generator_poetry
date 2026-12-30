@@ -9,6 +9,7 @@ from opensearch_report.errors import ReportError
 from opensearch_report.excel_exporter import export_excel
 from opensearch_report.github_client import GitHubClient
 from opensearch_report.pdf_exporter import export_pdf
+from opensearch_report.product_config import ProductConfig, load_products
 from opensearch_report.report_service import ReportService
 from opensearch_report.translator import Translator
 
@@ -22,8 +23,8 @@ def resolve_output_dir(settings: Settings) -> Path:
     return output_dir if output_dir.is_absolute() else BASE_DIR / output_dir
 
 
-def run(settings: Settings) -> None:
-    """Выполняет полный цикл генерации отчёта для заданных настроек."""
+def run(settings: Settings, products: tuple[ProductConfig, ...]) -> None:
+    """Выполняет полный цикл генерации отчёта для заданных настроек и продуктов."""
     output_dir = resolve_output_dir(settings)
     output_dir.mkdir(parents=True, exist_ok=True)
     logger.info(
@@ -31,6 +32,10 @@ def run(settings: Settings) -> None:
         settings.report_period_label,
         settings.start_date[:10],
         settings.end_date[:10],
+    )
+    logger.info(
+        "Продукты: %s",
+        ", ".join(product.title for product in products),
     )
 
     client = GitHubClient(settings.github_token, timeout=settings.request_timeout)
@@ -40,20 +45,20 @@ def run(settings: Settings) -> None:
         workers=settings.translate_workers,
     )
     logger.info("1. Сбор данных из GitHub API и перевод...")
-    data = ReportService(settings, client, translator).collect()
+    data = ReportService(settings, products, client, translator).collect()
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     xlsx_file = output_dir / f"OpenSearch_Report_{timestamp}.xlsx"
     html_file = output_dir / f"OpenSearch_Report_{timestamp}.html"
     pdf_file = output_dir / f"OpenSearch_Report_{timestamp}.pdf"
 
-    logger.info("2. Генерация 5-вкладочного Excel (.xlsx)...")
+    logger.info("2. Генерация многопродуктового Excel (.xlsx)...")
     export_excel(xlsx_file, data, settings)
     logger.info("3. Генерация PDF через Jinja2 + WeasyPrint...")
     export_pdf(html_file, pdf_file, data, settings, templates_dir=BASE_DIR / "templates")
 
     logger.info("Готово! Сформированы файлы:")
-    logger.info(" - Excel (5 вкладок): %s", xlsx_file)
+    logger.info(" - Excel:             %s", xlsx_file)
     logger.info(" - PDF:               %s", pdf_file)
     logger.info(" - HTML:              %s", html_file)
 
@@ -64,7 +69,8 @@ def main() -> None:
     try:
         settings = load_settings()
         validate_settings(settings)
-        run(settings)
+        products = load_products(settings)
+        run(settings, products)
     except ReportError as exc:
         logger.error("Ошибка: %s", exc)
         raise SystemExit(1) from exc

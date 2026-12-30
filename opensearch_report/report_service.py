@@ -1,21 +1,33 @@
-"""Бизнес-логика сбора и подготовки данных отчёта OpenSearch."""
+"""Бизнес-логика сбора и подготовки данных многопродуктового отчёта OpenSearch."""
 
 import logging
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from config import Settings
 from opensearch_report.errors import GitHubApiError
 from opensearch_report.github_client import GitHubClient
+from opensearch_report.major_detection import (
+    advisory_is_closed,
+    advisory_major_states,
+    extract_issue_majors,
+    major_of_version,
+)
 from opensearch_report.models import (
     IssueItem,
+    MajorReport,
+    ProductReport,
     RawAdvisory,
     RawIssue,
+    RawRelease,
+    RawVulnerability,
     Release,
     ReportData,
     SupportStatus,
 )
+from opensearch_report.product_config import DEFAULT_SUPPORT_NOTE, ProductConfig
 from opensearch_report.translator import Translator
 
 logger = logging.getLogger(__name__)
@@ -113,12 +125,16 @@ def finalize_items(items: Sequence[IssueItem], limit: int) -> list[IssueItem]:
     return unique[:limit]
 
 
-def build_support_matrix(versions: Sequence[str], latest_by_branch: dict[str, str]) -> list[SupportStatus]:
-    """Строит матрицу статуса поддержки используемых версий."""
+def build_support_matrix(
+    versions: Sequence[str],
+    latest_version: str,
+    support_note: str = DEFAULT_SUPPORT_NOTE,
+) -> list[SupportStatus]:
+    """Строит матрицу статуса поддержки версий одной мажорной линии продукта."""
     matrix: list[SupportStatus] = []
     for version in versions:
         major = version.split(".")[0]
-        latest = latest_by_branch.get(major, "")
+        latest = latest_version
         latest_minor = ".".join(latest.split(".")[:2]) if latest else ""
         if not latest:
             status = NO_DATA_STATUS
@@ -127,21 +143,22 @@ def build_support_matrix(versions: Sequence[str], latest_by_branch: dict[str, st
         elif version == latest_minor:
             status = SUPPORTED_STATUS
             badge_cls = "badge-ok"
-            if major == "2":
-                support_note = "Поддержка продлится до выхода OpenSearch 4.0."
-            else:
-                support_note = "Получает все актуальные патчи."
-            note = f"Актуальная минорная ветка серии {major}.x (текущий релиз — {latest}). {support_note}"
+            note = f"Актуальная минорная ветка серии {major}.x (текущий релиз — {latest})."
+            if support_note:
+                note = f"{note} {support_note}"
         else:
             status = EOL_STATUS
             badge_cls = "badge-eol"
-            note = f"Устаревший минорный релиз. В Upstream бэкпорты не выпускаются; требуется обновление до {latest}."
+            note = (
+                "Устаревший минорный релиз. В Upstream бэкпорты не выпускаются; "
+                f"требуется обновление до {latest}."
+            )
         matrix.append(SupportStatus(version=version, status=status, badge_cls=badge_cls, note=note))
     return matrix
 
 
 def resolve_max_severity(items: Sequence[IssueItem]) -> tuple[str, str]:
-    """Возвращает подпись и CSS-класс максимальной критичности по всем записям отчёта."""
+    """Возвращает подпись и CSS-класс максимальной критичности по переданным записям."""
     if not items:
         return "НЕТ ДАННЫХ", "badge-eol"
     best = "low"
@@ -152,12 +169,37 @@ def resolve_max_severity(items: Sequence[IssueItem]) -> tuple[str, str]:
     return SEVERITY_LABELS[best]
 
 
-def localize_report(
-    releases: list[Release],
-    item_lists: Sequence[list[IssueItem]],
-    translator: Translator,
-) -> None:
-    """Переводит итоговые релизы и записи на русский, модифицируя модели на месте."""
+def describe_vulnerabilities(vulnerabilities: Sequence[RawVulnerability]) -> str:
+    """Формирует читаемое описание всех уязвимостей advisory."""
+    if not vulnerabilities:
+        return "см. бюллетень (патч ожидается)"
+    parts: list[str] = []
+    for vulnerability in vulnerabilities:
+        text = vulnerability.vulnerable_range or "см. бюллетень"
+        if vulnerability.first_patched_version:
+            text = f"{text} (фикс: {vulnerability.first_patched_version})"
+        else:
+            text = f"{text} (патч ожидается)"
+        parts.append(text)
+    return "; ".join(parts)
+
+
+def localize_report(products: Sequence[ProductReport], translator: Translator) -> None:
+    """Переводит итоговые релизы и записи всех продуктов, модифицируя модели на месте."""
+    releases = [
+        release
+        for product in products
+        for major in product.majors
+        for release in major.releases
+    ]
+    item_lists: list[list[IssueItem]] = []
+    for product in products:
+        for major in product.majors:
+            item_lists.append(major.open_items)
+            item_lists.append(major.closed_items)
+        item_lists.append(product.unassigned_open)
+        item_lists.append(product.unassigned_closed)
+
     texts: list[str] = []
     for release in releases:
         texts.extend(release.notes)
@@ -175,143 +217,326 @@ def localize_report(
             item.title = mapping.get(item.title, item.title)
 
 
-class ReportService:
-    """Собирает ReportData из GitHub API через внедрённые клиент и переводчик."""
+@dataclass(slots=True)
+class RepoSnapshot:
+    """Сырые данные одного репозитория, полученные один раз для всех продуктов."""
 
-    def __init__(self, settings: Settings, client: GitHubClient, translator: Translator) -> None:
+    releases: list[RawRelease] = field(default_factory=list)
+    advisories: list[RawAdvisory] = field(default_factory=list)
+    issues_open: list[RawIssue] = field(default_factory=list)
+    issues_closed: list[RawIssue] = field(default_factory=list)
+
+
+class RepositoryDataProvider:
+    """Параллельно загружает данные по уникальным репозиториям с кэшированием."""
+
+    def __init__(self, settings: Settings, client: GitHubClient) -> None:
         self._settings = settings
+        self._client = client
+
+    def collect(self, repos: Sequence[str]) -> dict[str, RepoSnapshot]:
+        """Возвращает снимки данных для каждого уникального репозитория."""
+        unique_repos = list(dict.fromkeys(repos))
+        snapshots = {repo: RepoSnapshot() for repo in unique_repos}
+        if not unique_repos:
+            return snapshots
+
+        workers = min(self._settings.max_workers, len(unique_repos) * 4)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            release_futures = {
+                repo: pool.submit(self._fetch_releases, repo) for repo in unique_repos
+            }
+            advisory_futures = {
+                repo: pool.submit(self._fetch_advisories, repo) for repo in unique_repos
+            }
+            open_futures = {
+                repo: pool.submit(self._fetch_issues, repo, "open") for repo in unique_repos
+            }
+            closed_futures = {
+                repo: pool.submit(self._fetch_issues, repo, "closed") for repo in unique_repos
+            }
+            for repo in unique_repos:
+                snapshots[repo].releases = release_futures[repo].result()
+                snapshots[repo].advisories = advisory_futures[repo].result()
+                snapshots[repo].issues_open = open_futures[repo].result()
+                snapshots[repo].issues_closed = closed_futures[repo].result()
+        return snapshots
+
+    def _fetch_releases(self, repo: str) -> list[RawRelease]:
+        try:
+            return self._client.list_releases(repo, stop_before=self._settings.start_dt)
+        except GitHubApiError as exc:
+            logger.warning("Не удалось получить релизы %s: %s", repo, exc)
+            return []
+
+    def _fetch_advisories(self, repo: str) -> list[RawAdvisory]:
+        try:
+            return self._client.list_security_advisories(repo)
+        except GitHubApiError as exc:
+            logger.warning("Не удалось получить advisories %s: %s", repo, exc)
+            return []
+
+    def _fetch_issues(self, repo: str, state: str) -> list[RawIssue]:
+        try:
+            return self._client.list_issues(repo, state, self._settings.start_date)
+        except GitHubApiError as exc:
+            logger.warning("Не удалось получить issues %s (%s): %s", repo, state, exc)
+            return []
+
+
+class ReportService:
+    """Собирает ReportData по всем продуктам через внедрённые клиент и переводчик."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        products: Sequence[ProductConfig],
+        client: GitHubClient,
+        translator: Translator,
+    ) -> None:
+        self._settings = settings
+        self._products = tuple(products)
         self._client = client
         self._translator = translator
 
     def collect(self) -> ReportData:
-        """Выполняет полный цикл сбора, фильтрации и локализации данных."""
-        releases, latest_by_branch = self._fetch_releases()
-        core_repos = [
-            repo for repo in self._settings.release_repos if repo not in self._settings.dashboards_repos
+        """Выполняет полный цикл сбора, классификации, фильтрации и локализации данных."""
+        repos = [
+            repo
+            for product in self._products
+            for repo in product.release_repos
         ]
-        os_open, os_closed, dash_open, dash_closed = self._fetch_all_issues(
-            core_repos, list(self._settings.dashboards_repos)
-        )
-        localize_report(releases, [os_open, os_closed, dash_open, dash_closed], self._translator)
-        support_matrix = build_support_matrix(self._settings.in_use_versions, latest_by_branch)
-        return ReportData(
-            releases=releases,
-            os_open=os_open,
-            os_closed=os_closed,
-            dash_open=dash_open,
-            dash_closed=dash_closed,
-            latest_by_branch=latest_by_branch,
-            support_matrix=support_matrix,
-        )
+        snapshots = RepositoryDataProvider(self._settings, self._client).collect(repos)
+        product_reports = [
+            self._build_product_report(product, snapshots)
+            for product in self._products
+        ]
+        localize_report(product_reports, self._translator)
+        return ReportData(products=product_reports)
 
-    def _fetch_releases(self) -> tuple[list[Release], dict[str, str]]:
-        repos = list(self._settings.release_repos)
-        latest_by_branch = dict(self._settings.initial_branch_versions)
-        if not repos:
-            return [], latest_by_branch
-        workers = min(self._settings.max_workers, len(repos))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(self._fetch_repo_releases, repos))
-        releases: list[Release] = []
-        for repo, (repo_releases, latest_major) in zip(repos, results):
-            releases.extend(repo_releases)
-            if repo == self._settings.version_tracking_repo:
-                for major, tag in latest_major.items():
-                    if major in latest_by_branch and parse_version(tag) > parse_version(latest_by_branch[major]):
-                        latest_by_branch[major] = tag
-        return releases, latest_by_branch
-
-    def _fetch_repo_releases(self, repo: str) -> tuple[list[Release], dict[str, str]]:
+    def _build_product_report(
+        self,
+        product: ProductConfig,
+        snapshots: dict[str, RepoSnapshot],
+    ) -> ProductReport:
         settings = self._settings
-        try:
-            raw_releases = self._client.list_releases(repo, stop_before=settings.start_dt)
-        except GitHubApiError as exc:
-            logger.warning("Не удалось получить релизы %s: %s", repo, exc)
-            return [], {}
+        major_reports = {
+            line.major: MajorReport(
+                major=line.major,
+                latest_version=line.initial_latest,
+            )
+            for line in product.majors
+        }
 
-        releases: list[Release] = []
-        latest_major: dict[str, str] = {}
-        for raw in raw_releases:
-            major = raw.tag.split(".")[0] if "." in raw.tag else ""
-            if repo == settings.version_tracking_repo and major in settings.initial_branch_versions:
-                current = latest_major.get(major)
-                if current is None or parse_version(raw.tag) > parse_version(current):
-                    latest_major[major] = raw.tag
+        tracking_snapshot = snapshots.get(product.tracking_repo)
+        if tracking_snapshot is not None:
+            for raw in tracking_snapshot.releases:
+                major = major_of_version(raw.tag)
+                if major not in major_reports:
+                    continue
+                published = parse_github_dt(raw.published_at)
+                if published is not None and published > settings.end_dt:
+                    continue
+                current = major_reports[major].latest_version
+                if parse_version(raw.tag) > parse_version(current):
+                    major_reports[major].latest_version = raw.tag
+
+        for line in product.majors:
+            report = major_reports[line.major]
+            report.support_matrix = build_support_matrix(
+                line.used_versions,
+                report.latest_version,
+                line.support_note,
+            )
+
+        open_by_major: dict[str, list[IssueItem]] = {major: [] for major in major_reports}
+        closed_by_major: dict[str, list[IssueItem]] = {major: [] for major in major_reports}
+        unassigned_open: list[IssueItem] = []
+        unassigned_closed: list[IssueItem] = []
+
+        configured_majors = tuple(major_reports)
+        seen_advisory_urls: set[str] = set()
+        seen_issue_urls: set[str] = set()
+
+        for repo in product.release_repos:
+            snapshot = snapshots.get(repo)
+            if snapshot is None:
+                continue
+            self._collect_releases(product, repo, snapshot, major_reports)
+            self._collect_advisories(
+                product,
+                repo,
+                snapshot,
+                configured_majors,
+                open_by_major,
+                closed_by_major,
+                unassigned_open,
+                unassigned_closed,
+                seen_advisory_urls,
+            )
+            self._collect_issues(
+                product,
+                repo,
+                snapshot,
+                configured_majors,
+                "open",
+                snapshot.issues_open,
+                open_by_major,
+                unassigned_open,
+                seen_issue_urls,
+            )
+            self._collect_issues(
+                product,
+                repo,
+                snapshot,
+                configured_majors,
+                "closed",
+                snapshot.issues_closed,
+                closed_by_major,
+                unassigned_closed,
+                seen_issue_urls,
+            )
+
+        limit = settings.max_issues_per_tab
+        for major_report in major_reports.values():
+            major_report.releases.sort(key=lambda release: release.date, reverse=True)
+            major_report.open_items = finalize_items(open_by_major[major_report.major], limit)
+            major_report.closed_items = finalize_items(closed_by_major[major_report.major], limit)
+
+        return ProductReport(
+            key=product.key,
+            title=product.title,
+            sheet_prefix=product.sheet_prefix,
+            majors=[major_reports[line.major] for line in product.majors],
+            unassigned_open=finalize_items(unassigned_open, limit),
+            unassigned_closed=finalize_items(unassigned_closed, limit),
+        )
+
+    def _collect_releases(
+        self,
+        product: ProductConfig,
+        repo: str,
+        snapshot: RepoSnapshot,
+        major_reports: dict[str, MajorReport],
+    ) -> None:
+        settings = self._settings
+        for raw in snapshot.releases:
             if not in_period(raw.published_at, settings.start_dt, settings.end_dt):
                 continue
-            releases.append(
+            major = major_of_version(raw.tag)
+            if major not in major_reports:
+                continue
+            major_reports[major].releases.append(
                 Release(
                     repo=repo.split("/")[1],
                     version=raw.tag,
                     date=raw.published_at[:10],
                     url=sanitize_url(raw.html_url),
                     notes=extract_release_notes(raw.body),
+                    product_key=product.key,
+                    major=major,
                 )
             )
-        return releases, latest_major
 
-    def _fetch_repo_advisories(self, repo: str) -> tuple[list[IssueItem], list[IssueItem]]:
+    def _collect_advisories(
+        self,
+        product: ProductConfig,
+        repo: str,
+        snapshot: RepoSnapshot,
+        configured_majors: tuple[str, ...],
+        open_by_major: dict[str, list[IssueItem]],
+        closed_by_major: dict[str, list[IssueItem]],
+        unassigned_open: list[IssueItem],
+        unassigned_closed: list[IssueItem],
+        seen_urls: set[str],
+    ) -> None:
         settings = self._settings
-        try:
-            advisories = self._client.list_security_advisories(repo)
-        except GitHubApiError as exc:
-            logger.warning("Не удалось получить advisories %s: %s", repo, exc)
-            return [], []
-
-        open_items: list[IssueItem] = []
-        closed_items: list[IssueItem] = []
-        seen_urls: set[str] = set()
-        for raw in advisories:
+        for raw in snapshot.advisories:
             if not in_period(raw.published_at, settings.start_dt, settings.end_dt):
                 continue
             url = sanitize_url(raw.html_url)
-            if url in seen_urls:
+            key = url or raw.cve_id
+            if key in seen_urls:
                 continue
-            seen_urls.add(url)
-            item = self._advisory_to_item(repo, raw, url)
-            if raw.first_patched_version:
-                closed_items.append(item)
-            else:
-                open_items.append(item)
-        return open_items, closed_items
+            seen_urls.add(key)
+
+            states = advisory_major_states(raw.vulnerabilities, configured_majors)
+            item = self._advisory_to_item(product, repo, raw, url, tuple(states))
+            if not states:
+                if advisory_is_closed(raw.vulnerabilities):
+                    unassigned_closed.append(item)
+                else:
+                    unassigned_open.append(item)
+                continue
+            for major, is_closed in states.items():
+                if is_closed:
+                    closed_by_major[major].append(item)
+                else:
+                    open_by_major[major].append(item)
 
     @staticmethod
-    def _advisory_to_item(repo: str, raw: RawAdvisory, url: str) -> IssueItem:
-        patched = raw.first_patched_version
-        versions = raw.vulnerable_range + (f" (фикс: {patched})" if patched else " (патч ожидается)")
+    def _advisory_to_item(
+        product: ProductConfig,
+        repo: str,
+        raw: RawAdvisory,
+        url: str,
+        majors: tuple[str, ...],
+    ) -> IssueItem:
         return IssueItem(
             id=raw.cve_id,
             component=repo.split("/")[1],
             type="Security / CVE",
             severity=raw.severity.capitalize(),
             date=raw.published_at[:10],
-            versions=versions,
+            versions=describe_vulnerabilities(raw.vulnerabilities),
             title=raw.summary or DEFAULT_ADVISORY_TITLE,
             url=url,
+            product_key=product.key,
+            majors=majors,
         )
 
-    def _fetch_repo_issues(self, repo: str, state: str) -> list[IssueItem]:
+    def _collect_issues(
+        self,
+        product: ProductConfig,
+        repo: str,
+        snapshot: RepoSnapshot,
+        configured_majors: tuple[str, ...],
+        state: str,
+        raw_issues: Sequence[RawIssue],
+        items_by_major: dict[str, list[IssueItem]],
+        unassigned: list[IssueItem],
+        seen_urls: set[str],
+    ) -> None:
         settings = self._settings
-        try:
-            issues = self._client.list_issues(repo, state, settings.start_date)
-        except GitHubApiError as exc:
-            logger.warning("Не удалось получить issues %s (%s): %s", repo, state, exc)
-            return []
+        for raw in raw_issues:
+            if raw.is_pull_request:
+                continue
+            target_date = raw.created_at if state == "open" else raw.closed_at
+            if not in_period(target_date, settings.start_dt, settings.end_dt):
+                continue
+            url = sanitize_url(raw.html_url)
+            key = url or f"#{raw.number}"
+            if key in seen_urls:
+                continue
+            seen_urls.add(key)
 
-        items: list[IssueItem] = []
-        for raw in issues:
-            item = self._issue_to_item(repo, raw, state)
-            if item is not None:
-                items.append(item)
-        return items
+            majors = extract_issue_majors(raw.milestone, raw.labels, configured_majors)
+            item = self._issue_to_item(product, repo, raw, target_date, url, majors)
+            if not majors:
+                unassigned.append(item)
+                continue
+            for major in majors:
+                items_by_major[major].append(item)
 
-    def _issue_to_item(self, repo: str, raw: RawIssue, state: str) -> IssueItem | None:
-        if raw.is_pull_request:
-            return None
-        settings = self._settings
-        target_date = raw.created_at if state == "open" else raw.closed_at
-        if not in_period(target_date, settings.start_dt, settings.end_dt):
-            return None
+    @staticmethod
+    def _issue_to_item(
+        product: ProductConfig,
+        repo: str,
+        raw: RawIssue,
+        target_date: str,
+        url: str,
+        majors: tuple[str, ...],
+    ) -> IssueItem:
         item_type, severity = detect_type_and_severity(raw.labels)
         return IssueItem(
             id=f"#{raw.number}",
@@ -321,37 +546,7 @@ class ReportService:
             date=target_date[:10],
             versions=raw.milestone or DEFAULT_MILESTONE,
             title=raw.title,
-            url=sanitize_url(raw.html_url),
-        )
-
-    def _fetch_all_issues(self, core_repos: list[str], dash_repos: list[str]):
-        repo_is_dash = {repo: False for repo in core_repos}
-        for repo in dash_repos:
-            repo_is_dash[repo] = True
-        repos = list(repo_is_dash)
-        groups: dict[bool, tuple[list[IssueItem], list[IssueItem]]] = {False: ([], []), True: ([], [])}
-        if not repos:
-            return [], [], [], []
-
-        workers = min(self._settings.max_workers, len(repos) * 3)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            adv_futures = {repo: pool.submit(self._fetch_repo_advisories, repo) for repo in repos}
-            open_futures = {repo: pool.submit(self._fetch_repo_issues, repo, "open") for repo in repos}
-            closed_futures = {repo: pool.submit(self._fetch_repo_issues, repo, "closed") for repo in repos}
-            for repo in repos:
-                adv_open, adv_closed = adv_futures[repo].result()
-                open_bucket, closed_bucket = groups[repo_is_dash[repo]]
-                open_bucket.extend(adv_open)
-                open_bucket.extend(open_futures[repo].result())
-                closed_bucket.extend(adv_closed)
-                closed_bucket.extend(closed_futures[repo].result())
-
-        core_open, core_closed = groups[False]
-        dash_open, dash_closed = groups[True]
-        limit = self._settings.max_issues_per_tab
-        return (
-            finalize_items(core_open, limit),
-            finalize_items(core_closed, limit),
-            finalize_items(dash_open, limit),
-            finalize_items(dash_closed, limit),
+            url=url,
+            product_key=product.key,
+            majors=majors,
         )

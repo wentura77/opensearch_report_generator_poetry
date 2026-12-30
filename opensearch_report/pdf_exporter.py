@@ -1,5 +1,6 @@
-"""Рендер HTML и экспорт PDF-бюллетеня через Jinja2 и WeasyPrint."""
+"""Рендер HTML и экспорт многопродуктового PDF-бюллетеня через Jinja2 и WeasyPrint."""
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -7,8 +8,77 @@ import weasyprint
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from config import Settings
-from opensearch_report.models import ReportData
+from opensearch_report.models import IssueItem, Release, ReportData, SupportStatus
 from opensearch_report.report_service import resolve_max_severity
+
+
+@dataclass(frozen=True, slots=True)
+class _MajorView:
+    major: str
+    latest_version: str
+    releases: list[Release]
+    support_matrix: list[SupportStatus]
+    open_items: list[IssueItem]
+    closed_items: list[IssueItem]
+    max_severity: str
+    max_badge: str
+
+    @property
+    def open_count(self) -> int:
+        return len(self.open_items)
+
+    @property
+    def closed_count(self) -> int:
+        return len(self.closed_items)
+
+
+@dataclass(frozen=True, slots=True)
+class _ProductView:
+    key: str
+    title: str
+    majors: list[_MajorView]
+    unassigned_open: list[IssueItem]
+    unassigned_closed: list[IssueItem]
+    unassigned_max_severity: str
+    unassigned_max_badge: str
+
+    @property
+    def has_unassigned(self) -> bool:
+        return bool(self.unassigned_open or self.unassigned_closed)
+
+
+def _build_views(data: ReportData) -> list[_ProductView]:
+    views: list[_ProductView] = []
+    for product in data.products:
+        major_views: list[_MajorView] = []
+        for major in product.majors:
+            severity, badge = resolve_max_severity(major.all_items())
+            major_views.append(
+                _MajorView(
+                    major=major.major,
+                    latest_version=major.latest_version,
+                    releases=major.releases,
+                    support_matrix=major.support_matrix,
+                    open_items=major.open_items,
+                    closed_items=major.closed_items,
+                    max_severity=severity,
+                    max_badge=badge,
+                )
+            )
+        unassigned_items = [*product.unassigned_open, *product.unassigned_closed]
+        unassigned_severity, unassigned_badge = resolve_max_severity(unassigned_items)
+        views.append(
+            _ProductView(
+                key=product.key,
+                title=product.title,
+                majors=major_views,
+                unassigned_open=product.unassigned_open,
+                unassigned_closed=product.unassigned_closed,
+                unassigned_max_severity=unassigned_severity,
+                unassigned_max_badge=unassigned_badge,
+            )
+        )
+    return views
 
 
 def render_report_html(
@@ -26,15 +96,11 @@ def render_report_html(
     template = env.get_template("report_template.html")
     generated_at = generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     return template.render(
+        report_title=settings.report_title,
         period=settings.report_period_label,
         start_date=settings.start_date[:10],
         end_date=settings.end_date[:10],
-        releases=data.releases,
-        os_open=data.os_open,
-        os_closed=data.os_closed,
-        dash_open=data.dash_open,
-        dash_closed=data.dash_closed,
-        support_matrix=data.support_matrix,
+        products=_build_views(data),
         max_severity=max_severity,
         max_badge=max_badge,
         generated_at=generated_at,

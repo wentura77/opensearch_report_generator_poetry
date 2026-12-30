@@ -1,11 +1,10 @@
-"""Загрузка и валидация конфигурации отчёта из переменных окружения (и .env).
+"""Загрузка и валидация глобальных настроек отчёта из переменных окружения (и .env).
 
-Модуль не содержит бизнес-логики: только преобразование недоверенных строк
-окружения в типизированный объект Settings и его проверку на границе запуска.
+Описание продуктов и их мажорных линий вынесено в отдельный products.yaml и
+загружается модулем opensearch_report.product_config.
 """
 
 import os
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -17,7 +16,6 @@ from opensearch_report.errors import ConfigError
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
-REPO_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 MONTHS_RU = (
     "",
     "Январь",
@@ -37,19 +35,16 @@ MONTHS_RU = (
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    """Проверенные настройки запуска отчёта."""
+    """Проверенные глобальные настройки запуска отчёта."""
 
     start_date: str
     end_date: str
     start_dt: datetime
     end_dt: datetime
     report_period_label: str
-    in_use_versions: tuple[str, ...]
+    report_title: str
     github_token: str
-    release_repos: tuple[str, ...]
-    dashboards_repos: tuple[str, ...]
-    version_tracking_repo: str
-    initial_branch_versions: dict[str, str]
+    products_file: str
     max_issues_per_tab: int
     enable_auto_translate: bool
     translate_request_delay: float
@@ -64,11 +59,6 @@ def _env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
     if value is None:
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
-
-
-def _env_list(env: Mapping[str, str], name: str) -> tuple[str, ...]:
-    value = env.get(name, "")
-    return tuple(item.strip() for item in value.split(",") if item.strip())
 
 
 def _env_int(env: Mapping[str, str], name: str, default: int) -> int:
@@ -89,22 +79,6 @@ def _env_float(env: Mapping[str, str], name: str, default: float) -> float:
         return float(value.strip())
     except ValueError:
         return default
-
-
-def _env_pairs(env: Mapping[str, str], name: str) -> dict[str, str]:
-    """Разбирает пары 'ключ:значение,ключ:значение' (или через '=') в словарь."""
-    value = env.get(name, "")
-    result: dict[str, str] = {}
-    for item in value.split(","):
-        item = item.strip()
-        if not item:
-            continue
-        key, sep, val = item.partition(":")
-        if not sep:
-            key, sep, val = item.partition("=")
-        if sep and key.strip() and val.strip():
-            result[key.strip()] = val.strip()
-    return result
 
 
 def _parse_iso_utc(value: str) -> datetime:
@@ -133,7 +107,7 @@ def get_previous_month_range(now: datetime | None = None) -> tuple[str, str, str
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
-    """Создаёт Settings из переменных окружения (или переданного отображения)."""
+    """Создаёт глобальные Settings из переменных окружения (или переданного отображения)."""
     source = os.environ if env is None else env
     if _env_bool(source, "AUTO_PREVIOUS_MONTH", False):
         start_date, end_date, report_period_label = get_previous_month_range()
@@ -156,14 +130,9 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         start_dt=start_dt,
         end_dt=end_dt,
         report_period_label=report_period_label,
-        in_use_versions=_env_list(source, "IN_USE_VERSIONS")
-        or ("2.15", "2.19", "3.0", "3.3", "3.10"),
+        report_title=source.get("REPORT_TITLE", "Бюллетень безопасности и релизов продуктов"),
         github_token=source.get("GITHUB_TOKEN", ""),
-        release_repos=_env_list(source, "RELEASE_REPOS"),
-        dashboards_repos=_env_list(source, "DASHBOARDS_REPOS"),
-        version_tracking_repo=source.get("VERSION_TRACKING_REPO", ""),
-        initial_branch_versions=_env_pairs(source, "INITIAL_BRANCH_VERSIONS")
-        or {"2": "2.19.9", "3": "3.10.1"},
+        products_file=source.get("PRODUCTS_FILE", "products.yaml"),
         max_issues_per_tab=_env_int(source, "MAX_ISSUES_PER_TAB", 25),
         enable_auto_translate=_env_bool(source, "ENABLE_AUTO_TRANSLATE", True),
         translate_request_delay=_env_float(source, "TRANSLATE_REQUEST_DELAY", 0.3),
@@ -175,7 +144,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
 
 def validate_settings(settings: Settings) -> None:
-    """Проверяет настройки и выбрасывает ConfigError со списком всех проблем."""
+    """Проверяет глобальные настройки и выбрасывает ConfigError со списком проблем."""
     errors: list[str] = []
 
     if settings.start_dt > settings.end_dt:
@@ -190,30 +159,10 @@ def validate_settings(settings: Settings) -> None:
         errors.append("TRANSLATE_WORKERS должен быть положительным числом")
     if settings.request_timeout <= 0:
         errors.append("REQUEST_TIMEOUT должен быть положительным числом")
-
-    if not settings.release_repos:
-        errors.append("не задан RELEASE_REPOS")
-    if not settings.dashboards_repos:
-        errors.append("не задан DASHBOARDS_REPOS")
-    if not settings.version_tracking_repo:
-        errors.append("не задан VERSION_TRACKING_REPO")
-
-    for repo in (*settings.release_repos, *settings.dashboards_repos, settings.version_tracking_repo):
-        if repo and not REPO_NAME_PATTERN.match(repo):
-            errors.append(f"некорректный формат репозитория: {repo} (ожидается owner/repo)")
-
-    if (
-        settings.version_tracking_repo
-        and settings.release_repos
-        and settings.version_tracking_repo not in settings.release_repos
-    ):
-        errors.append("VERSION_TRACKING_REPO должен входить в RELEASE_REPOS")
-
-    missing_dashboards = [r for r in settings.dashboards_repos if r not in settings.release_repos]
-    if missing_dashboards and settings.release_repos:
-        errors.append(
-            "DASHBOARDS_REPOS должен быть подмножеством RELEASE_REPOS: " + ", ".join(missing_dashboards)
-        )
+    if not settings.products_file.strip():
+        errors.append("не задан PRODUCTS_FILE")
+    if not settings.report_title.strip():
+        errors.append("REPORT_TITLE не может быть пустым")
 
     if errors:
         raise ConfigError("; ".join(errors))

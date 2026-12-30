@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "opensearch-report-generator"
 version = "0.3.0"
-description = "Автоматический генератор отчетов безопасности и релизов OpenSearch (без ИИ) с экспортом в 5-вкладочный Excel и PDF"
+description = "Автоматический генератор отчетов безопасности и релизов продуктов на базе OpenSearch с экспортом в Excel и PDF"
 authors = ["DevSecOps Team <devops@example.com>"]
 readme = "README.md"
 package-mode = false
@@ -14,6 +14,8 @@ weasyprint = ">=60.0"
 openpyxl = ">=3.1.2"
 deep-translator = ">=1.11.4"
 python-dotenv = "^1.2.5"
+pyyaml = "^6.0.5"
+packaging = "^26.4"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.6.0"

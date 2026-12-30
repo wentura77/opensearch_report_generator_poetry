@@ -4,37 +4,91 @@ import openpyxl
 
 import config
 from opensearch_report.excel_exporter import export_excel
-from opensearch_report.models import IssueItem, Release, ReportData, SupportStatus
+from opensearch_report.models import (
+    IssueItem,
+    MajorReport,
+    ProductReport,
+    Release,
+    ReportData,
+    SupportStatus,
+)
 from opensearch_report.pdf_exporter import export_pdf, render_report_html
 
 BASE_ENV = {
-    "RELEASE_REPOS": "opensearch-project/OpenSearch,opensearch-project/OpenSearch-Dashboards",
-    "DASHBOARDS_REPOS": "opensearch-project/OpenSearch-Dashboards",
-    "VERSION_TRACKING_REPO": "opensearch-project/OpenSearch",
+    "PRODUCTS_FILE": "products.yaml",
 }
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 
 
 def make_data():
+    open_item = IssueItem(
+        "#1",
+        "OpenSearch",
+        "Bug",
+        "High",
+        "2026-12-01",
+        "3.3",
+        "<script>alert(1)</script> & bug",
+        "https://example.com/?a=1&b=2",
+        product_key="opensearch",
+        majors=("3",),
+    )
+    other_item = IssueItem(
+        "#2",
+        "OpenSearch",
+        "Bug",
+        "Low",
+        "2026-12-02",
+        "",
+        "Unassigned issue",
+        "https://example.com/other",
+        product_key="opensearch",
+    )
     return ReportData(
-        releases=[Release("OpenSearch", "2.19.9", "2026-12-16", "https://example/release", ["Пункт changelog"])],
-        os_open=[
-            IssueItem(
-                "#1",
-                "OpenSearch",
-                "Bug",
-                "High",
-                "2026-12-01",
-                "3.3",
-                "<script>alert(1)</script> & bug",
-                "https://example.com/?a=1&b=2",
-            )
-        ],
-        os_closed=[],
-        dash_open=[],
-        dash_closed=[],
-        latest_by_branch={"2": "2.19.9"},
-        support_matrix=[SupportStatus("2.19", "На поддержке", "badge-ok", "Актуальная ветка")],
+        products=[
+            ProductReport(
+                key="opensearch",
+                title="OpenSearch",
+                sheet_prefix="OpenSearch",
+                majors=[
+                    MajorReport(
+                        major="2",
+                        latest_version="2.19.9",
+                        support_matrix=[
+                            SupportStatus("2.19", "На поддержке", "badge-ok", "Актуальная ветка")
+                        ],
+                        releases=[
+                            Release(
+                                repo="OpenSearch",
+                                version="2.19.9",
+                                date="2026-12-16",
+                                url="https://example/release",
+                                notes=["Пункт changelog"],
+                                product_key="opensearch",
+                                major="2",
+                            )
+                        ],
+                    ),
+                    MajorReport(
+                        major="3",
+                        latest_version="3.10.1",
+                        support_matrix=[
+                            SupportStatus("3.10", "На поддержке", "badge-ok", "Актуальная ветка")
+                        ],
+                        open_items=[open_item],
+                    ),
+                ],
+                unassigned_open=[other_item],
+            ),
+            ProductReport(
+                key="dashboards",
+                title="OpenSearch Dashboards",
+                sheet_prefix="Dashboards",
+                majors=[
+                    MajorReport(major="3", latest_version="3.10.1"),
+                ],
+            ),
+        ]
     )
 
 
@@ -44,9 +98,12 @@ def test_render_html_escapes_untrusted_titles_and_urls():
     assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; bug" in html
     assert "<script>alert(1)</script>" not in html
     assert "https://example.com/?a=1&amp;b=2" in html
+    assert "OpenSearch 3.x" in html
+    assert "OpenSearch Dashboards 3.x" in html
+    assert "Other" in html
 
 
-def test_export_excel_creates_five_sheets_and_rows(tmp_path):
+def test_export_excel_creates_dynamic_sheets_and_rows(tmp_path):
     settings = config.load_settings(BASE_ENV)
     xlsx_path = tmp_path / "report.xlsx"
     export_excel(xlsx_path, make_data(), settings)
@@ -54,17 +111,51 @@ def test_export_excel_creates_five_sheets_and_rows(tmp_path):
     workbook = openpyxl.load_workbook(xlsx_path)
     assert workbook.sheetnames == [
         "Overview",
-        "OpenSearch-Open",
-        "OpenSearch-Closed",
-        "OpenSearchDashboard-Open",
-        "OpenSearchDashboard-Closed",
+        "Releases",
+        "OpenSearch-2-Open",
+        "OpenSearch-2-Closed",
+        "OpenSearch-3-Open",
+        "OpenSearch-3-Closed",
+        "OpenSearch-Other-Open",
+        "OpenSearch-Other-Closed",
+        "Dashboards-3-Open",
+        "Dashboards-3-Closed",
     ]
-    issue_sheet = workbook["OpenSearch-Open"]
+    issue_sheet = workbook["OpenSearch-3-Open"]
     assert issue_sheet["A1"].value == "ID / CVE"
     assert issue_sheet["A2"].value == "#1"
     assert issue_sheet["G2"].value == "<script>alert(1)</script> & bug"
+
+    releases_sheet = workbook["Releases"]
+    assert releases_sheet["A2"].value == "OpenSearch"
+    assert releases_sheet["B2"].value == "2.x"
+    assert releases_sheet["D2"].value == "2.19.9"
+
     overview = workbook["Overview"]
     assert "Декабрь 2026" in overview["A1"].value
+    values = [cell.value for row in overview.iter_rows() for cell in row]
+    assert "OpenSearch Dashboards" in values
+    assert "Other" in values
+    assert "На поддержке" in values
+
+
+def test_export_excel_handles_empty_releases(tmp_path):
+    settings = config.load_settings(BASE_ENV)
+    empty = ReportData(
+        products=[
+            ProductReport(
+                key="opensearch",
+                title="OpenSearch",
+                sheet_prefix="OpenSearch",
+                majors=[MajorReport(major="3", latest_version="3.10.1")],
+            )
+        ]
+    )
+    xlsx_path = tmp_path / "empty.xlsx"
+    export_excel(xlsx_path, empty, settings)
+    workbook = openpyxl.load_workbook(xlsx_path)
+    assert workbook["Releases"]["A2"].value == "—"
+    assert workbook["OpenSearch-3-Open"].max_row == 1
 
 
 def test_export_pdf_creates_non_empty_pdf(tmp_path):

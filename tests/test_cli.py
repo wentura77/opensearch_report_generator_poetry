@@ -1,4 +1,5 @@
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -6,12 +7,24 @@ import config
 from opensearch_report import cli
 from opensearch_report.errors import ConfigError
 from opensearch_report.models import ReportData
+from opensearch_report.product_config import MajorLineConfig, ProductConfig
 
 BASE_ENV = {
-    "RELEASE_REPOS": "opensearch-project/OpenSearch,opensearch-project/OpenSearch-Dashboards",
-    "DASHBOARDS_REPOS": "opensearch-project/OpenSearch-Dashboards",
-    "VERSION_TRACKING_REPO": "opensearch-project/OpenSearch",
+    "PRODUCTS_FILE": str(Path(__file__).resolve().parent.parent / "products.yaml"),
 }
+
+
+def make_products():
+    return (
+        ProductConfig(
+            key="opensearch",
+            title="OpenSearch",
+            sheet_prefix="OpenSearch",
+            release_repos=("opensearch-project/OpenSearch",),
+            tracking_repo="opensearch-project/OpenSearch",
+            majors=(MajorLineConfig("3", "3.10.1", ("3.10",)),),
+        ),
+    )
 
 
 def test_resolve_output_dir_anchors_relative_path_to_project_root():
@@ -27,6 +40,7 @@ def test_resolve_output_dir_keeps_absolute_path(tmp_path):
 
 def test_run_creates_outputs_and_calls_exporters(monkeypatch, tmp_path):
     settings = replace(config.load_settings(BASE_ENV), output_dir=str(tmp_path / "out"))
+    products = make_products()
     events = []
     data = ReportData()
 
@@ -39,8 +53,15 @@ def test_run_creates_outputs_and_calls_exporters(monkeypatch, tmp_path):
             events.append(("translator", enabled, request_delay, workers))
 
     class FakeService:
-        def __init__(self, service_settings, client, translator):
-            events.append(("service", service_settings is settings, isinstance(client, FakeClient)))
+        def __init__(self, service_settings, service_products, client, translator):
+            events.append(
+                (
+                    "service",
+                    service_settings is settings,
+                    service_products is products,
+                    isinstance(client, FakeClient),
+                )
+            )
 
         def collect(self):
             return data
@@ -60,7 +81,7 @@ def test_run_creates_outputs_and_calls_exporters(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "export_excel", fake_excel)
     monkeypatch.setattr(cli, "export_pdf", fake_pdf)
 
-    cli.run(settings)
+    cli.run(settings, products)
 
     output_dir = tmp_path / "out"
     assert output_dir.is_dir()
@@ -69,7 +90,7 @@ def test_run_creates_outputs_and_calls_exporters(monkeypatch, tmp_path):
     assert len(list(output_dir.glob("*.pdf"))) == 1
     assert events[0] == ("client", "", 15)
     assert events[1][0] == "translator"
-    assert events[2] == ("service", True, True)
+    assert events[2] == ("service", True, True, True)
     assert events[3][0] == "excel"
     assert events[4][0] == "pdf"
 
@@ -84,12 +105,14 @@ def test_main_handles_config_error_with_exit_code(monkeypatch):
     assert exc_info.value.code == 1
 
 
-def test_main_runs_with_valid_settings(monkeypatch):
+def test_main_runs_with_valid_settings_and_products(monkeypatch):
     settings = config.load_settings(BASE_ENV)
+    products = make_products()
     run_calls = []
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
-    monkeypatch.setattr(cli, "run", lambda s: run_calls.append(s))
+    monkeypatch.setattr(cli, "load_products", lambda loaded: products)
+    monkeypatch.setattr(cli, "run", lambda loaded_settings, loaded_products: run_calls.append((loaded_settings, loaded_products)))
 
     cli.main()
 
-    assert run_calls == [settings]
+    assert run_calls == [(settings, products)]

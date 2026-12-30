@@ -4,7 +4,17 @@ import pytest
 
 import config
 from opensearch_report.errors import GitHubApiError
-from opensearch_report.models import IssueItem, RawAdvisory, RawIssue, RawRelease
+from opensearch_report.models import (
+    IssueItem,
+    MajorReport,
+    ProductReport,
+    RawAdvisory,
+    RawIssue,
+    RawRelease,
+    RawVulnerability,
+    Release,
+)
+from opensearch_report.product_config import MajorLineConfig, ProductConfig
 from opensearch_report.report_service import (
     ReportService,
     build_support_matrix,
@@ -20,10 +30,54 @@ from opensearch_report.report_service import (
 from opensearch_report.translator import Translator
 
 BASE_ENV = {
-    "RELEASE_REPOS": "opensearch-project/OpenSearch,opensearch-project/OpenSearch-Dashboards",
-    "DASHBOARDS_REPOS": "opensearch-project/OpenSearch-Dashboards",
-    "VERSION_TRACKING_REPO": "opensearch-project/OpenSearch",
+    "START_DATE": "2026-12-01T00:00:00Z",
+    "END_DATE": "2026-12-31T23:59:59Z",
+    "MAX_ISSUES_PER_TAB": "10",
+    "PRODUCTS_FILE": "products.yaml",
 }
+
+
+def make_products() -> tuple[ProductConfig, ...]:
+    opensearch = ProductConfig(
+        key="opensearch",
+        title="OpenSearch",
+        sheet_prefix="OpenSearch",
+        release_repos=("opensearch-project/OpenSearch",),
+        tracking_repo="opensearch-project/OpenSearch",
+        majors=(
+            MajorLineConfig(
+                major="2",
+                initial_latest="2.19.9",
+                used_versions=("2.15", "2.19"),
+                support_note="Поддержка до 4.0.",
+            ),
+            MajorLineConfig(
+                major="3",
+                initial_latest="3.10.1",
+                used_versions=("3.0", "3.3", "3.10"),
+            ),
+        ),
+    )
+    dashboards = ProductConfig(
+        key="dashboards",
+        title="OpenSearch Dashboards",
+        sheet_prefix="Dashboards",
+        release_repos=("opensearch-project/OpenSearch-Dashboards",),
+        tracking_repo="opensearch-project/OpenSearch-Dashboards",
+        majors=(
+            MajorLineConfig(
+                major="2",
+                initial_latest="2.18.0",
+                used_versions=("2.19",),
+            ),
+            MajorLineConfig(
+                major="3",
+                initial_latest="3.0.0",
+                used_versions=("3.10",),
+            ),
+        ),
+    )
+    return (opensearch, dashboards)
 
 
 class FakeTranslator(Translator):
@@ -111,108 +165,273 @@ def test_resolve_max_severity(severities, expected):
 
 
 def test_build_support_matrix_handles_supported_eol_and_missing():
-    matrix = build_support_matrix(["2.15", "2.19", "3.0"], {"2": "2.19.9", "3": ""})
+    matrix = build_support_matrix(["2.15", "2.19"], "2.19.9", "Поддержка до 4.0.")
     statuses = {row.version: row.status for row in matrix}
     assert statuses == {
         "2.15": "Не поддерживается",
         "2.19": "На поддержке",
-        "3.0": "Нет данных",
     }
-    assert "3.x" in matrix[2].note
+    assert "4.0" in matrix[1].note
+    missing = build_support_matrix(["3.0"], "")
+    assert missing[0].status == "Нет данных"
+    assert "3.x" in missing[0].note
 
 
 def test_localize_report_translates_final_texts_and_fills_release_fallback():
-    from opensearch_report.models import Release
-
-    releases = [
-        Release(repo="OpenSearch", version="1.0", date="2026-12-01", url="", notes=["Change"]),
-        Release(repo="OpenSearch", version="1.1", date="2026-12-02", url="", notes=[]),
-    ]
-    items = [make_item(title="Bug title")]
+    major = MajorReport(
+        major="3",
+        latest_version="3.10.1",
+        releases=[
+            Release(repo="OpenSearch", version="3.10.1", date="2026-12-01", url="", notes=["Change"]),
+            Release(repo="OpenSearch", version="3.10.0", date="2026-12-02", url="", notes=[]),
+        ],
+        open_items=[make_item(title="Bug title")],
+    )
+    product = ProductReport(
+        key="opensearch",
+        title="OpenSearch",
+        sheet_prefix="OpenSearch",
+        majors=[major],
+        unassigned_open=[make_item(title="Other title", url="https://example.com/other")],
+    )
     translator = FakeTranslator()
-    localize_report(releases, [items], translator)
-    assert releases[0].notes == ["RU:Change"]
-    assert "Плановый выпуск" in releases[1].notes[0]
-    assert items[0].title == "RU:Bug title"
-    assert translator.calls == ["Change", "Bug title"]
+    localize_report([product], translator)
+    assert major.releases[0].notes == ["RU:Change"]
+    assert "Плановый выпуск" in major.releases[1].notes[0]
+    assert major.open_items[0].title == "RU:Bug title"
+    assert product.unassigned_open[0].title == "RU:Other title"
 
 
 class FakeClient:
     def __init__(self):
+        self.calls = []
         self.releases = {
             "opensearch-project/OpenSearch": [
                 RawRelease("2.19.9", "2026-12-16T10:00:00Z", "https://example/release", "- fix bug"),
+                RawRelease("3.10.1", "2026-12-17T10:00:00Z", "https://example/release3", "- fix 3"),
+                RawRelease("2.20.0", "2027-01-02T10:00:00Z", "https://example/future", "- future"),
                 RawRelease("2.19.8", "2026-11-01T10:00:00Z", "https://example/old", "- old"),
             ],
-            "opensearch-project/OpenSearch-Dashboards": [],
+            "opensearch-project/OpenSearch-Dashboards": [
+                RawRelease("2.19.9", "2026-12-16T10:00:00Z", "https://example/dash2", "- dash 2"),
+                RawRelease("3.10.1", "2026-12-17T10:00:00Z", "https://example/dash3", "- dash 3"),
+            ],
         }
         self.advisories = {
             "opensearch-project/OpenSearch": [
                 RawAdvisory(
                     "2026-12-05T00:00:00Z",
-                    "https://example/adv-closed",
+                    "https://example/adv-closed-2",
                     "CVE-1",
                     "Summary one",
                     "high",
-                    ">=2.0.0",
-                    "2.19.1",
+                    (RawVulnerability(">= 2.0.0, < 2.19.1", "2.19.1"),),
                 ),
                 RawAdvisory(
                     "2026-12-06T00:00:00Z",
-                    "https://example/adv-open",
+                    "https://example/adv-open-2",
                     "CVE-2",
                     "Summary two",
                     "medium",
-                    ">=2.0.0",
-                    None,
+                    (RawVulnerability(">= 2.0.0, < 3.0.0", None),),
+                ),
+                RawAdvisory(
+                    "2026-12-07T00:00:00Z",
+                    "https://example/adv-closed-3",
+                    "CVE-3",
+                    "Summary three",
+                    "low",
+                    (RawVulnerability(">= 3.0.0, < 3.10.1", "3.10.1"),),
+                ),
+                RawAdvisory(
+                    "2026-12-08T00:00:00Z",
+                    "https://example/adv-other-closed",
+                    "CVE-4",
+                    "Summary four",
+                    "high",
+                    (RawVulnerability(">= 4.0.0", "4.0.1"),),
+                ),
+                RawAdvisory(
+                    "2026-12-09T00:00:00Z",
+                    "https://example/adv-other-open",
+                    "CVE-5",
+                    "Summary five",
+                    "critical",
+                    (RawVulnerability("see advisory", None),),
                 ),
             ],
             "opensearch-project/OpenSearch-Dashboards": [],
         }
         self.issues = {
             ("opensearch-project/OpenSearch", "open"): [
-                RawIssue(10, "https://example/issue10", "Open issue", "2026-12-03T00:00:00Z", "", "3.3", ("bug",), False),
+                RawIssue(10, "https://example/issue10", "Issue 10", "2026-12-03T00:00:00Z", "", "3.3", ("bug",), False),
                 RawIssue(11, "https://example/pr", "PR", "2026-12-03T00:00:00Z", "", "3.3", (), True),
+                RawIssue(
+                    12,
+                    "https://example/issue12",
+                    "Issue 12",
+                    "2026-12-04T00:00:00Z",
+                    "",
+                    "",
+                    ("backport/2.x", "backport/3.x"),
+                    False,
+                ),
+                RawIssue(13, "https://example/issue13", "Issue 13", "2026-12-02T00:00:00Z", "", "4.0.0", ("bug",), False),
+                RawIssue(14, "https://example/issue14", "Issue 14", "2026-12-01T00:00:00Z", "", "", ("bug",), False),
             ],
-            ("opensearch-project/OpenSearch", "closed"): [],
-            ("opensearch-project/OpenSearch-Dashboards", "open"): [
+            ("opensearch-project/OpenSearch", "closed"): [
                 RawIssue(
                     20,
-                    "https://example/dash20",
-                    "Dash issue",
+                    "https://example/issue20",
+                    "Issue 20",
+                    "2026-11-01T00:00:00Z",
+                    "2026-12-10T00:00:00Z",
+                    "2.19.0",
+                    ("bug",),
+                    False,
+                ),
+                RawIssue(
+                    21,
+                    "https://example/issue21",
+                    "Issue 21",
+                    "2026-11-01T00:00:00Z",
+                    "2026-11-20T00:00:00Z",
+                    "2.19.0",
+                    ("bug",),
+                    False,
+                ),
+                RawIssue(
+                    22,
+                    "https://example/issue22",
+                    "Issue 22",
+                    "2026-11-01T00:00:00Z",
+                    "2026-12-11T00:00:00Z",
+                    "",
+                    ("backport/3.x",),
+                    False,
+                ),
+            ],
+            ("opensearch-project/OpenSearch-Dashboards", "open"): [
+                RawIssue(
+                    30,
+                    "https://example/dash30",
+                    "Dash issue 30",
                     "2026-12-04T00:00:00Z",
+                    "",
+                    "3.0.0",
+                    ("bug",),
+                    False,
+                ),
+                RawIssue(
+                    31,
+                    "https://example/dash31",
+                    "Dash issue 31",
+                    "2026-12-05T00:00:00Z",
                     "",
                     "",
                     ("bug",),
                     False,
-                )
+                ),
             ],
             ("opensearch-project/OpenSearch-Dashboards", "closed"): [],
         }
 
     def list_releases(self, repo, stop_before=None):
+        self.calls.append(("releases", repo))
         return self.releases[repo]
 
     def list_security_advisories(self, repo):
+        self.calls.append(("advisories", repo))
         return self.advisories[repo]
 
     def list_issues(self, repo, state, since):
+        self.calls.append((f"issues-{state}", repo))
         return self.issues[(repo, state)]
 
 
-def test_report_service_collects_and_splits_dashboard_groups():
-    settings = config.load_settings({**BASE_ENV, "MAX_ISSUES_PER_TAB": "10"})
+def test_report_service_collects_products_majors_and_other():
+    settings = config.load_settings(BASE_ENV)
     translator = FakeTranslator()
-    data = ReportService(settings, FakeClient(), translator).collect()
+    data = ReportService(settings, make_products(), FakeClient(), translator).collect()
 
-    assert [release.version for release in data.releases] == ["2.19.9"]
-    assert data.releases[0].notes == ["RU:fix bug"]
-    assert [item.id for item in data.os_open] == ["CVE-2", "#10"]
-    assert [item.id for item in data.os_closed] == ["CVE-1"]
-    assert [item.id for item in data.dash_open] == ["#20"]
-    assert data.latest_by_branch == {"2": "2.19.9", "3": "3.10.1"}
-    assert data.os_open[0].title == "RU:Summary two"
-    assert {row.version for row in data.support_matrix} == {"2.15", "2.19", "3.0", "3.3", "3.10"}
+    assert [product.key for product in data.products] == ["opensearch", "dashboards"]
+    opensearch, dashboards = data.products
+
+    major2 = opensearch.majors[0]
+    major3 = opensearch.majors[1]
+    assert major2.latest_version == "2.19.9"
+    assert major3.latest_version == "3.10.1"
+    assert [release.version for release in major2.releases] == ["2.19.9"]
+    assert [release.version for release in major3.releases] == ["3.10.1"]
+    assert major2.releases[0].notes == ["RU:fix bug"]
+    assert major2.releases[0].product_key == "opensearch"
+    assert major2.releases[0].major == "2"
+
+    assert [item.id for item in major2.open_items] == ["CVE-2", "#12"]
+    assert [item.id for item in major2.closed_items] == ["#20", "CVE-1"]
+    assert [item.id for item in major3.open_items] == ["#12", "#10"]
+    assert [item.id for item in major3.closed_items] == ["#22", "CVE-3"]
+    assert [item.id for item in opensearch.unassigned_open] == ["CVE-5", "#13", "#14"]
+    assert [item.id for item in opensearch.unassigned_closed] == ["CVE-4"]
+
+    open3 = {item.id: item for item in major3.open_items}
+    assert open3["#10"].majors == ("3",)
+    assert open3["#10"].title == "RU:Issue 10"
+    assert major2.open_items[0].severity == "Medium"
+    assert opensearch.unassigned_open[0].versions == "see advisory (патч ожидается)"
+
+    assert {row.version for row in major2.support_matrix} == {"2.15", "2.19"}
+    assert major2.support_matrix[1].status == "На поддержке"
+    assert "4.0" in major2.support_matrix[1].note
+    assert major2.support_matrix[0].status == "Не поддерживается"
+
+    dash_major2, dash_major3 = dashboards.majors
+    assert dash_major2.latest_version == "2.19.9"
+    assert dash_major3.latest_version == "3.10.1"
+    assert [item.id for item in dash_major3.open_items] == ["#30"]
+    assert [item.id for item in dashboards.unassigned_open] == ["#31"]
+    assert dashboards.unassigned_closed == []
+    assert [release.version for release in dashboards.releases] == ["2.19.9", "3.10.1"]
+    assert len(data.all_releases()) == 4
+
+
+def test_repository_data_provider_caches_shared_repositories():
+    shared_repo = "owner/shared"
+    products = (
+        ProductConfig(
+            key="first",
+            title="First",
+            sheet_prefix="First",
+            release_repos=(shared_repo,),
+            tracking_repo=shared_repo,
+            majors=(MajorLineConfig("1", "1.0.0", ("1.0",)),),
+        ),
+        ProductConfig(
+            key="second",
+            title="Second",
+            sheet_prefix="Second",
+            release_repos=(shared_repo,),
+            tracking_repo=shared_repo,
+            majors=(MajorLineConfig("1", "1.0.0", ("1.0",)),),
+        ),
+    )
+
+    class CountingClient(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.releases[shared_repo] = []
+            self.advisories[shared_repo] = []
+            self.issues[(shared_repo, "open")] = []
+            self.issues[(shared_repo, "closed")] = []
+
+    client = CountingClient()
+    settings = config.load_settings(BASE_ENV)
+    data = ReportService(settings, products, client, FakeTranslator()).collect()
+    assert [product.key for product in data.products] == ["first", "second"]
+    assert client.calls.count(("releases", shared_repo)) == 1
+    assert client.calls.count(("advisories", shared_repo)) == 1
+    assert client.calls.count(("issues-open", shared_repo)) == 1
+    assert client.calls.count(("issues-closed", shared_repo)) == 1
 
 
 def test_report_service_handles_api_errors_gracefully():
@@ -227,7 +446,9 @@ def test_report_service_handles_api_errors_gracefully():
             raise GitHubApiError("boom")
 
     settings = config.load_settings(BASE_ENV)
-    data = ReportService(settings, FailingClient(), FakeTranslator()).collect()
-    assert data.releases == []
-    assert data.os_open == [] and data.os_closed == []
-    assert data.dash_open == [] and data.dash_closed == []
+    data = ReportService(settings, make_products(), FailingClient(), FakeTranslator()).collect()
+    assert data.all_releases() == []
+    assert data.all_items() == []
+    opensearch = data.products[0]
+    assert opensearch.majors[0].latest_version == "2.19.9"
+    assert opensearch.majors[1].latest_version == "3.10.1"

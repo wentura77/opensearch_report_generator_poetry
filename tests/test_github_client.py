@@ -122,8 +122,9 @@ def test_list_security_advisories_parses_vulnerabilities():
     advisories = client.list_security_advisories("owner/repo")
     assert len(advisories) == 1
     assert advisories[0].cve_id == "CVE-1"
-    assert advisories[0].first_patched_version == "2.19.1"
-    assert advisories[0].vulnerable_range == ">=2.0.0"
+    assert len(advisories[0].vulnerabilities) == 1
+    assert advisories[0].vulnerabilities[0].first_patched_version == "2.19.1"
+    assert advisories[0].vulnerabilities[0].vulnerable_range == ">=2.0.0"
 
 
 def test_list_issues_parses_labels_and_milestone():
@@ -234,8 +235,7 @@ def test_malformed_fields_use_defaults():
     assert len(advisories) == 1
     assert advisories[0].cve_id == "GHSA-1"
     assert advisories[0].severity == "medium"
-    assert advisories[0].vulnerable_range == "см. бюллетень"
-    assert advisories[0].first_patched_version is None
+    assert advisories[0].vulnerabilities == ()
 
 
 def test_low_rate_limit_warning_is_logged_once(caplog):

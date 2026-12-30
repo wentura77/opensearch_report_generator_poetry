@@ -14,6 +14,14 @@ class RawRelease:
 
 
 @dataclass(frozen=True, slots=True)
+class RawVulnerability:
+    """Уязвимость внутри security advisory GitHub."""
+
+    vulnerable_range: str
+    first_patched_version: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class RawAdvisory:
     """Сырые данные security advisory из GitHub API."""
 
@@ -22,8 +30,7 @@ class RawAdvisory:
     cve_id: str
     summary: str
     severity: str
-    vulnerable_range: str
-    first_patched_version: str | None
+    vulnerabilities: tuple[RawVulnerability, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +56,8 @@ class Release:
     date: str
     url: str
     notes: list[str]
+    product_key: str = ""
+    major: str = ""
 
 
 @dataclass(slots=True)
@@ -63,6 +72,8 @@ class IssueItem:
     versions: str
     title: str
     url: str
+    product_key: str = ""
+    majors: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -76,17 +87,57 @@ class SupportStatus:
 
 
 @dataclass(slots=True)
+class MajorReport:
+    """Данные отчёта по одной мажорной линии продукта."""
+
+    major: str
+    latest_version: str
+    support_matrix: list[SupportStatus] = field(default_factory=list)
+    releases: list[Release] = field(default_factory=list)
+    open_items: list[IssueItem] = field(default_factory=list)
+    closed_items: list[IssueItem] = field(default_factory=list)
+
+    def all_items(self) -> list[IssueItem]:
+        """Возвращает все записи мажорной линии."""
+        return [*self.open_items, *self.closed_items]
+
+
+@dataclass(slots=True)
+class ProductReport:
+    """Данные отчёта по одному продукту."""
+
+    key: str
+    title: str
+    sheet_prefix: str
+    majors: list[MajorReport] = field(default_factory=list)
+    unassigned_open: list[IssueItem] = field(default_factory=list)
+    unassigned_closed: list[IssueItem] = field(default_factory=list)
+
+    @property
+    def releases(self) -> list[Release]:
+        """Все релизы продукта по всем мажорным линиям."""
+        return [release for major in self.majors for release in major.releases]
+
+    def all_items(self) -> list[IssueItem]:
+        """Все записи продукта, включая нераспределённые по major."""
+        items: list[IssueItem] = []
+        for major in self.majors:
+            items.extend(major.all_items())
+        items.extend(self.unassigned_open)
+        items.extend(self.unassigned_closed)
+        return items
+
+
+@dataclass(slots=True)
 class ReportData:
     """Полный набор данных, необходимый для рендера Excel и PDF."""
 
-    releases: list[Release] = field(default_factory=list)
-    os_open: list[IssueItem] = field(default_factory=list)
-    os_closed: list[IssueItem] = field(default_factory=list)
-    dash_open: list[IssueItem] = field(default_factory=list)
-    dash_closed: list[IssueItem] = field(default_factory=list)
-    latest_by_branch: dict[str, str] = field(default_factory=dict)
-    support_matrix: list[SupportStatus] = field(default_factory=list)
+    products: list[ProductReport] = field(default_factory=list)
 
     def all_items(self) -> list[IssueItem]:
-        """Возвращает все записи всех вкладок."""
-        return [*self.os_open, *self.os_closed, *self.dash_open, *self.dash_closed]
+        """Возвращает все записи всех продуктов."""
+        return [item for product in self.products for item in product.all_items()]
+
+    def all_releases(self) -> list[Release]:
+        """Возвращает все релизы всех продуктов."""
+        return [release for product in self.products for release in product.releases]

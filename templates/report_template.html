@@ -13,7 +13,7 @@
       color: #64748b;
     }
     @bottom-left {
-      content: "OpenSearch Security & Release Report — {{ period }}";
+      content: "{{ report_title }} — {{ period }}";
       font-family: 'DejaVu Sans', Arial, sans-serif;
       font-size: 8.5pt;
       color: #64748b;
@@ -30,11 +30,11 @@
     padding-bottom: 4px;
     margin-top: 20px;
     margin-bottom: 10px;
-    break-before: page; /* Каждый новый раздел начинается с нового листа */
+    break-before: page;
     break-after: avoid;
   }
   h2:first-of-type {
-    break-before: auto; /* Первый раздел остаётся на первой странице сразу под баннером */
+    break-before: auto;
   }
 
   h3 { font-size: 10.5pt; color: #1e3a8a; margin-top: 12px; margin-bottom: 6px; break-after: avoid; }
@@ -46,17 +46,17 @@
     border-collapse: collapse;
     margin-bottom: 14px;
     font-size: 9pt;
-    break-inside: auto; /* Разрешаем длинной таблице начинаться сразу под заголовком */
+    break-inside: auto;
   }
   thead {
-    display: table-header-group; /* Дублируем шапку таблицы при переносе на новый лист */
+    display: table-header-group;
   }
   tr {
-    break-inside: avoid; /* Запрещаем разрыв отдельной строки пополам */
+    break-inside: avoid;
     break-after: auto;
   }
   .meta-table {
-    break-inside: avoid; /* Небольшую таблицу паспорта оставляем неразрывной */
+    break-inside: avoid;
   }
 
   th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; }
@@ -77,37 +77,9 @@
 <body>
 
   <div class="header-banner">
-    <h1>Бюллетень безопасности и обзор релизов OpenSearch</h1>
+    <h1>{{ report_title }}</h1>
     <p>Автоматический отчет (GitHub API) | Self-Hosted (Upstream) | {{ period }}</p>
   </div>
-
-  <h2>1. Overview (Паспорт и сводка периода)</h2>
-  <table class="meta-table">
-    <tr><th>Отчетный период</th><td>{{ start_date }} — {{ end_date }} ({{ period }})</td></tr>
-    <tr><th>Целевая система</th><td>OpenSearch и OpenSearch Dashboards (Self-Hosted / Upstream)</td></tr>
-    <tr><th>Сводка по категориям</th><td>
-      OpenSearch-Open: <strong>{{ os_open|length }}</strong> |
-      OpenSearch-Closed: <strong>{{ os_closed|length }}</strong> |
-      Dashboards-Open: <strong>{{ dash_open|length }}</strong> |
-      Dashboards-Closed: <strong>{{ dash_closed|length }}</strong>
-    </td></tr>
-    <tr><th>Уровень критичности</th><td><span class="badge {{ max_badge }}">{{ max_severity }}</span></td></tr>
-    <tr><th>Сгенерировано</th><td>{{ generated_at }}</td></tr>
-  </table>
-
-  <h2>2. Выпущенные релизы</h2>
-  {% if releases %}
-    {% for r in releases %}
-    <div class="card">
-      <h3>{{ r.repo }} {{ r.version }} ({{ r.date }}) — <a href="{{ r.url }}">{{ r.url }}</a></h3>
-      <ul>
-        {% for note in r.notes %}<li>{{ note }}</li>{% endfor %}
-      </ul>
-    </div>
-    {% endfor %}
-  {% else %}
-    <p>За указанный период новых релизов не зафиксировано.</p>
-  {% endif %}
 
   {% macro issue_table(title, items, empty_text) %}
   <h2>{{ title }}</h2>
@@ -128,27 +100,114 @@
   {% else %}<p>{{ empty_text }}</p>{% endif %}
   {% endmacro %}
 
-  {{ issue_table("3. OpenSearch-Open (Открытые баги и CVE ядра)", os_open, "Открытых записей за период не найдено.") }}
+  <h2>1. Overview (Паспорт и сводка периода)</h2>
+  <table class="meta-table">
+    <tr><th>Отчетный период</th><td>{{ start_date }} — {{ end_date }} ({{ period }})</td></tr>
+    <tr><th>Продукты</th><td>{% for p in products %}{{ p.title }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+    <tr><th>Сводка по категориям</th><td>
+      <ul>
+      {% for p in products %}
+        {% for m in p.majors %}
+        <li>{{ p.title }} {{ m.major }}.x — открыто: <strong>{{ m.open_count }}</strong>, закрыто: <strong>{{ m.closed_count }}</strong>, макс. риск: <span class="badge {{ m.max_badge }}">{{ m.max_severity }}</span></li>
+        {% endfor %}
+        {% if p.has_unassigned %}
+        <li>{{ p.title }} Other (мажор не определён) — открыто: <strong>{{ p.unassigned_open|length }}</strong>, закрыто: <strong>{{ p.unassigned_closed|length }}</strong>, макс. риск: <span class="badge {{ p.unassigned_max_badge }}">{{ p.unassigned_max_severity }}</span></li>
+        {% endif %}
+      {% endfor %}
+      </ul>
+    </td></tr>
+    <tr><th>Уровень критичности</th><td><span class="badge {{ max_badge }}">{{ max_severity }}</span></td></tr>
+    <tr><th>Сгенерировано</th><td>{{ generated_at }}</td></tr>
+  </table>
 
-  {{ issue_table("4. OpenSearch-Closed (Закрытые исправления ядра)", os_closed, "Закрытых записей за период не найдено.") }}
-
-  {{ issue_table("5. OpenSearchDashboard-Open (Открытые задачи UI)", dash_open, "Открытых записей за период не найдено.") }}
-
-  {{ issue_table("6. OpenSearchDashboard-Closed (Закрытые задачи UI)", dash_closed, "Закрытых записей за период не найдено.") }}
-
-  <h2>7. Сроки поддержки релизов (Upstream)</h2>
   <table>
-    <thead><tr><th style="width: 18%;">Версия</th><th style="width: 26%;">Статус поддержки</th><th style="width: 56%;">Примечание и целевой путь обновления</th></tr></thead>
-    <tbody>
-      {% for m in support_matrix %}
+    <thead>
       <tr>
-        <td><strong>{{ m.version }}</strong></td>
-        <td><span class="badge {{ m.badge_cls }}">{{ m.status }}</span></td>
-        <td>{{ m.note }}</td>
+        <th style="width: 28%;">Продукт</th>
+        <th style="width: 12%;">Major</th>
+        <th style="width: 18%;">Последняя версия</th>
+        <th style="width: 12%;">Открыто</th>
+        <th style="width: 12%;">Закрыто</th>
+        <th style="width: 18%;">Макс. критичность</th>
       </tr>
+    </thead>
+    <tbody>
+      {% for p in products %}
+        {% for m in p.majors %}
+        <tr>
+          <td><strong>{{ p.title }}</strong></td>
+          <td>{{ m.major }}.x</td>
+          <td>{{ m.latest_version }}</td>
+          <td>{{ m.open_count }}</td>
+          <td>{{ m.closed_count }}</td>
+          <td><span class="badge {{ m.max_badge }}">{{ m.max_severity }}</span></td>
+        </tr>
+        {% endfor %}
+        {% if p.has_unassigned %}
+        <tr>
+          <td><strong>{{ p.title }}</strong></td>
+          <td>Other</td>
+          <td>—</td>
+          <td>{{ p.unassigned_open|length }}</td>
+          <td>{{ p.unassigned_closed|length }}</td>
+          <td><span class="badge {{ p.unassigned_max_badge }}">{{ p.unassigned_max_severity }}</span></td>
+        </tr>
+        {% endif %}
       {% endfor %}
     </tbody>
   </table>
+
+  <h2>2. Выпущенные релизы</h2>
+  {% set ns = namespace(releases_found=false) %}
+  {% for p in products %}
+    {% for m in p.majors %}
+      {% if m.releases %}
+        {% set ns.releases_found = true %}
+        <h3>{{ p.title }} {{ m.major }}.x</h3>
+        {% for r in m.releases %}
+        <div class="card">
+          <h3>{{ r.repo }} {{ r.version }} ({{ r.date }}) — <a href="{{ r.url }}">{{ r.url }}</a></h3>
+          <ul>
+            {% for note in r.notes %}<li>{{ note }}</li>{% endfor %}
+          </ul>
+        </div>
+        {% endfor %}
+      {% endif %}
+    {% endfor %}
+  {% endfor %}
+  {% if not ns.releases_found %}
+    <p>За указанный период новых релизов не зафиксировано.</p>
+  {% endif %}
+
+  {% set ns = namespace(section=2) %}
+  {% for p in products %}
+    {% for m in p.majors %}
+      {% set ns.section = ns.section + 1 %}
+      <h2>{{ ns.section }}. {{ p.title }} {{ m.major }}.x — статус поддержки</h2>
+      <table>
+        <thead><tr><th style="width: 18%;">Версия</th><th style="width: 26%;">Статус поддержки</th><th style="width: 56%;">Примечание и целевой путь обновления</th></tr></thead>
+        <tbody>
+          {% for s in m.support_matrix %}
+          <tr>
+            <td><strong>{{ s.version }}</strong></td>
+            <td><span class="badge {{ s.badge_cls }}">{{ s.status }}</span></td>
+            <td>{{ s.note }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% set ns.section = ns.section + 1 %}
+      {{ issue_table(ns.section ~ ". " ~ p.title ~ " " ~ m.major ~ ".x — открытые баги и CVE", m.open_items, "Открытых записей за период не найдено.") }}
+      {% set ns.section = ns.section + 1 %}
+      {{ issue_table(ns.section ~ ". " ~ p.title ~ " " ~ m.major ~ ".x — закрытые исправления", m.closed_items, "Закрытых записей за период не найдено.") }}
+    {% endfor %}
+    {% if p.has_unassigned %}
+      {% set ns.section = ns.section + 1 %}
+      {{ issue_table(ns.section ~ ". " ~ p.title ~ " Other — открытые записи", p.unassigned_open, "Открытых записей за период не найдено.") }}
+      {% set ns.section = ns.section + 1 %}
+      {{ issue_table(ns.section ~ ". " ~ p.title ~ " Other — закрытые записи", p.unassigned_closed, "Закрытых записей за период не найдено.") }}
+    {% endif %}
+  {% endfor %}
 
 </body>
 </html>

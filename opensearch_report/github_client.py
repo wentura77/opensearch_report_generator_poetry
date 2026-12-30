@@ -12,7 +12,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from opensearch_report.errors import GitHubApiError
-from opensearch_report.models import RawAdvisory, RawIssue, RawRelease
+from opensearch_report.models import RawAdvisory, RawIssue, RawRelease, RawVulnerability
 
 logger = logging.getLogger(__name__)
 
@@ -214,9 +214,15 @@ class GitHubClient:
         url = f"{GITHUB_API}/repos/{repo}/security-advisories"
         advisories = []
         for item in self._get_list(url):
-            vulnerabilities = _as_list(item.get("vulnerabilities"))
-            first_vuln = _as_mapping(vulnerabilities[0]) if vulnerabilities else {}
-            patched = _as_str(first_vuln, "first_patched_version") or None
+            parsed_vulnerabilities = []
+            for raw_vuln in _as_list(item.get("vulnerabilities")):
+                vuln = _as_mapping(raw_vuln)
+                parsed_vulnerabilities.append(
+                    RawVulnerability(
+                        vulnerable_range=_as_str(vuln, "vulnerable_version_range", "см. бюллетень"),
+                        first_patched_version=_as_str(vuln, "first_patched_version") or None,
+                    )
+                )
             advisories.append(
                 RawAdvisory(
                     published_at=_as_str(item, "published_at"),
@@ -224,8 +230,7 @@ class GitHubClient:
                     cve_id=_as_str(item, "cve_id") or _as_str(item, "ghsa_id"),
                     summary=_as_str(item, "summary"),
                     severity=_as_str(item, "severity", "medium"),
-                    vulnerable_range=_as_str(first_vuln, "vulnerable_version_range", "см. бюллетень"),
-                    first_patched_version=patched,
+                    vulnerabilities=tuple(parsed_vulnerabilities),
                 )
             )
         return advisories
