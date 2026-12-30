@@ -8,7 +8,7 @@ products:
       - opensearch-project/alerting
       - opensearch-project/ml-commons
     tracking_repo: opensearch-project/OpenSearch
-    majors:
+    lines:
       "2":
         initial_latest: "2.19.9"
         used_versions: ["2.15", "2.19"]
@@ -24,7 +24,7 @@ products:
     release_repos:
       - opensearch-project/OpenSearch-Dashboards
     tracking_repo: opensearch-project/OpenSearch-Dashboards
-    majors:
+    lines:
       "2":
         initial_latest: "2.19.9"
         used_versions: ["2.15", "2.19"]

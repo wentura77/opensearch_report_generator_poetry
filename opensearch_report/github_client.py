@@ -251,7 +251,11 @@ class GitHubClient:
             response.headers.get("X-RateLimit-Reset", "?"),
         )
 
-    def _request(self, url: str, params: Mapping[str, object] | None = None) -> requests.Response:
+    def _request(
+        self,
+        url: str,
+        params: Mapping[str, str | int] | None = None,
+    ) -> requests.Response:
         """Выполняет GET-запрос с обработкой rate limit.
 
         Args:
@@ -275,7 +279,7 @@ class GitHubClient:
     def _get_list(
         self,
         url: str,
-        params: Mapping[str, object] | None = None,
+        params: Mapping[str, str | int] | None = None,
         per_page: int = DEFAULT_PER_PAGE,
         max_pages: int = DEFAULT_MAX_PAGES,
     ) -> list[Mapping[str, object]]:

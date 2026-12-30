@@ -1,10 +1,14 @@
 """Экспорт многопродуктового отчёта в Excel-книгу."""
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import openpyxl
+from openpyxl.cell.cell import Cell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
 
 from config import Settings
 from opensearch_report.models import IssueItem, ReportData, SummaryItem, SupportStatus
@@ -56,7 +60,7 @@ class _Styles:
         self.font_ok = Font(name="Calibri", size=10, bold=True, color="15803D")
 
 
-def _style_header_row(ws, row_idx: int, col_count: int, styles: _Styles) -> None:
+def _style_header_row(ws: Worksheet, row_idx: int, col_count: int, styles: _Styles) -> None:
     """Применяет стиль заголовка к строке листа.
 
     Args:
@@ -72,7 +76,7 @@ def _style_header_row(ws, row_idx: int, col_count: int, styles: _Styles) -> None
         cell.border = styles.border
 
 
-def _style_body_row(ws, row_idx: int, col_count: int, styles: _Styles) -> None:
+def _style_body_row(ws: Worksheet, row_idx: int, col_count: int, styles: _Styles) -> None:
     """Применяет базовый стиль и перенос текста к строке данных.
 
     Args:
@@ -88,7 +92,7 @@ def _style_body_row(ws, row_idx: int, col_count: int, styles: _Styles) -> None:
         cell.alignment = Alignment(wrap_text=True, vertical="top")
 
 
-def _build_overview(ws, data: ReportData, settings: Settings, styles: _Styles) -> None:
+def _build_overview(ws: Worksheet, data: ReportData, settings: Settings, styles: _Styles) -> None:
     """Заполняет лист ``Overview`` сводкой по продуктам и статусу поддержки.
 
     Args:
@@ -108,12 +112,12 @@ def _build_overview(ws, data: ReportData, settings: Settings, styles: _Styles) -
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
     ws.row_dimensions[1].height = 30
 
-    ws["A3"] = "1. Сводка по продуктам и мажорным линиям"
+    ws["A3"] = "1. Сводка по продуктам и линиям версий"
     ws["A3"].font = styles.font_subhdr
     ws.append(
         [
             "Продукт",
-            "Major",
+            "Линия",
             "Последняя версия",
             "Открыто",
             "Закрыто",
@@ -123,15 +127,15 @@ def _build_overview(ws, data: ReportData, settings: Settings, styles: _Styles) -
     _style_header_row(ws, ws.max_row, 6, styles)
 
     for product in data.products:
-        for major in product.majors:
-            max_severity, _ = resolve_max_severity(major.all_items())
+        for line in product.lines:
+            max_severity, _ = resolve_max_severity(line.all_items())
             ws.append(
                 [
                     product.title,
-                    f"{major.major}.x",
-                    major.latest_version,
-                    len(major.open_items),
-                    len(major.closed_items),
+                    f"{line.line}.x",
+                    line.latest_version,
+                    len(line.open_items),
+                    len(line.closed_items),
                     max_severity,
                 ]
             )
@@ -171,7 +175,7 @@ def _build_overview(ws, data: ReportData, settings: Settings, styles: _Styles) -
         ws.column_dimensions[get_column_letter(idx)].width = width
 
 
-def _build_support_section(ws, data: ReportData, styles: _Styles) -> None:
+def _build_support_section(ws: Worksheet, data: ReportData, styles: _Styles) -> None:
     """Добавляет на лист ``Overview`` таблицу статуса поддержки версий.
 
     Args:
@@ -185,15 +189,15 @@ def _build_support_section(ws, data: ReportData, styles: _Styles) -> None:
         column=1,
         value="2. Статус поддержки релизов (Upstream Maintenance Policy)",
     ).font = styles.font_subhdr
-    ws.append(["Продукт", "Major", "Версия", "Статус поддержки", "Примечание и целевой путь обновления"])
+    ws.append(["Продукт", "Линия", "Версия", "Статус поддержки", "Примечание и целевой путь обновления"])
     _style_header_row(ws, ws.max_row, 5, styles)
     for product in data.products:
-        for major in product.majors:
-            for item in major.support_matrix:
+        for line in product.lines:
+            for item in line.support_matrix:
                 ws.append(
                     [
                         product.title,
-                        f"{major.major}.x",
+                        f"{line.line}.x",
                         item.version,
                         item.status,
                         item.note,
@@ -202,7 +206,7 @@ def _build_support_section(ws, data: ReportData, styles: _Styles) -> None:
                 _style_support_row(ws, ws.max_row, item, styles)
 
 
-def _style_support_row(ws, row_idx: int, item: SupportStatus, styles: _Styles) -> None:
+def _style_support_row(ws: Worksheet, row_idx: int, item: SupportStatus, styles: _Styles) -> None:
     """Оформляет строку матрицы поддержки.
 
     Args:
@@ -238,7 +242,7 @@ def _build_releases_sheet(wb: openpyxl.Workbook, data: ReportData, styles: _Styl
     ws.freeze_panes = "A2"
     headers = [
         "Продукт",
-        "Major",
+        "Линия",
         "Компонент",
         "Версия",
         "Дата выхода",
@@ -259,7 +263,7 @@ def _build_releases_sheet(wb: openpyxl.Workbook, data: ReportData, styles: _Styl
             ws.append(
                 [
                     product_titles.get(release.product_key, release.product_key),
-                    f"{release.major}.x" if release.major else "",
+                    f"{release.line}.x" if release.line else "",
                     release.repo,
                     release.version,
                     release.date,
@@ -300,7 +304,7 @@ def _populate_summary_tab(
     ws.views.sheetView[0].showGridLines = True
     ws.freeze_panes = "A2"
     headers = [
-        "Major",
+        "Линия",
         "ID / CVE",
         "Компонент",
         "Тип",
@@ -318,7 +322,7 @@ def _populate_summary_tab(
         item = entry.item
         ws.append(
             [
-                entry.major,
+                entry.line,
                 item.id,
                 item.component,
                 item.type,
@@ -338,7 +342,13 @@ def _populate_summary_tab(
         ws.column_dimensions[get_column_letter(idx)].width = width
 
 
-def _style_issue_row(get_cell, row_idx: int, col_count: int, item: IssueItem, styles: _Styles) -> None:
+def _style_issue_row(
+    get_cell: Callable[..., Cell],
+    row_idx: int,
+    col_count: int,
+    item: IssueItem,
+    styles: _Styles,
+) -> None:
     """Оформляет строку сводной таблицы issues/advisories.
 
     Args:
@@ -385,7 +395,7 @@ def export_excel(path: str | Path, data: ReportData, settings: Settings) -> None
     """
     wb = openpyxl.Workbook()
     styles = _Styles()
-    _build_overview(wb.active, data, settings, styles)
+    _build_overview(cast(Worksheet, wb.active), data, settings, styles)
     _build_releases_sheet(wb, data, styles)
     for product in data.products:
         _populate_summary_tab(

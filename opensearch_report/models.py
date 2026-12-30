@@ -57,7 +57,7 @@ class Release:
     url: str
     notes: list[str]
     product_key: str = ""
-    major: str = ""
+    line: str = ""
 
 
 @dataclass(slots=True)
@@ -73,14 +73,14 @@ class IssueItem:
     title: str
     url: str
     product_key: str = ""
-    majors: tuple[str, ...] = ()
+    lines: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
 class SummaryItem:
-    """Строка сводной таблицы Open/Closed с подписью мажорных линий."""
+    """Строка сводной таблицы Open/Closed с подписью линий версий."""
 
-    major: str
+    line: str
     item: IssueItem
 
 
@@ -95,10 +95,10 @@ class SupportStatus:
 
 
 @dataclass(slots=True)
-class MajorReport:
-    """Данные отчёта по одной мажорной линии продукта."""
+class LineReport:
+    """Данные отчёта по одной линии версий продукта."""
 
-    major: str
+    line: str
     latest_version: str
     support_matrix: list[SupportStatus] = field(default_factory=list)
     releases: list[Release] = field(default_factory=list)
@@ -106,7 +106,7 @@ class MajorReport:
     closed_items: list[IssueItem] = field(default_factory=list)
 
     def all_items(self) -> list[IssueItem]:
-        """Возвращает все записи мажорной линии."""
+        """Возвращает все записи линии версий."""
         return [*self.open_items, *self.closed_items]
 
 
@@ -117,7 +117,7 @@ class ProductReport:
     key: str
     title: str
     sheet_prefix: str
-    majors: list[MajorReport] = field(default_factory=list)
+    lines: list[LineReport] = field(default_factory=list)
     unassigned_open: list[IssueItem] = field(default_factory=list)
     unassigned_closed: list[IssueItem] = field(default_factory=list)
     summary_open: list[SummaryItem] = field(default_factory=list)
@@ -125,14 +125,14 @@ class ProductReport:
 
     @property
     def releases(self) -> list[Release]:
-        """Все релизы продукта по всем мажорным линиям."""
-        return [release for major in self.majors for release in major.releases]
+        """Все релизы продукта по всем линиям версий."""
+        return [release for line in self.lines for release in line.releases]
 
     def all_items(self) -> list[IssueItem]:
-        """Все записи продукта, включая нераспределённые по major."""
+        """Все записи продукта, включая нераспределённые по линиям."""
         items: list[IssueItem] = []
-        for major in self.majors:
-            items.extend(major.all_items())
+        for line in self.lines:
+            items.extend(line.all_items())
         items.extend(self.unassigned_open)
         items.extend(self.unassigned_closed)
         return items

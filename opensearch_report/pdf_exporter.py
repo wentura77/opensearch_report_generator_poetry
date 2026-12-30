@@ -13,11 +13,11 @@ from opensearch_report.report_service import resolve_max_severity
 
 
 @dataclass(frozen=True, slots=True)
-class _MajorView:
-    """Представление мажорной линии для HTML-шаблона PDF.
+class _LineView:
+    """Представление линии версий для HTML-шаблона PDF.
 
     Attributes:
-        major: Номер мажорной линии.
+        line: Идентификатор линии версий.
         latest_version: Последняя известная версия линии.
         releases: Релизы линии.
         support_matrix: Матрица статуса поддержки.
@@ -26,7 +26,7 @@ class _MajorView:
         max_severity: Подпись максимальной критичности.
         max_badge: CSS-класс максимальной критичности.
     """
-    major: str
+    line: str
     latest_version: str
     releases: list[Release]
     support_matrix: list[SupportStatus]
@@ -61,7 +61,7 @@ class _ProductView:
     Attributes:
         key: Ключ продукта.
         title: Отображаемое название продукта.
-        majors: Представления мажорных линий.
+        lines: Представления линий версий.
         unassigned_open: Нераспределённые открытые записи.
         unassigned_closed: Нераспределённые закрытые записи.
         unassigned_max_severity: Максимальная критичность записей Other.
@@ -71,7 +71,7 @@ class _ProductView:
     """
     key: str
     title: str
-    majors: list[_MajorView]
+    lines: list[_LineView]
     unassigned_open: list[IssueItem]
     unassigned_closed: list[IssueItem]
     unassigned_max_severity: str
@@ -100,17 +100,17 @@ def _build_views(data: ReportData) -> list[_ProductView]:
     """
     views: list[_ProductView] = []
     for product in data.products:
-        major_views: list[_MajorView] = []
-        for major in product.majors:
-            severity, badge = resolve_max_severity(major.all_items())
-            major_views.append(
-                _MajorView(
-                    major=major.major,
-                    latest_version=major.latest_version,
-                    releases=major.releases,
-                    support_matrix=major.support_matrix,
-                    open_items=major.open_items,
-                    closed_items=major.closed_items,
+        line_views: list[_LineView] = []
+        for line in product.lines:
+            severity, badge = resolve_max_severity(line.all_items())
+            line_views.append(
+                _LineView(
+                    line=line.line,
+                    latest_version=line.latest_version,
+                    releases=line.releases,
+                    support_matrix=line.support_matrix,
+                    open_items=line.open_items,
+                    closed_items=line.closed_items,
                     max_severity=severity,
                     max_badge=badge,
                 )
@@ -121,7 +121,7 @@ def _build_views(data: ReportData) -> list[_ProductView]:
             _ProductView(
                 key=product.key,
                 title=product.title,
-                majors=major_views,
+                lines=line_views,
                 unassigned_open=product.unassigned_open,
                 unassigned_closed=product.unassigned_closed,
                 unassigned_max_severity=unassigned_severity,

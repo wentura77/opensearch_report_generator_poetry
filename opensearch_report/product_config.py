@@ -1,4 +1,4 @@
-"""Загрузка и валидация products.yaml: продукты, репозитории и мажорные линии."""
+"""Загрузка и валидация products.yaml: продукты, репозитории и линии версий."""
 
 import os
 import re
@@ -15,7 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PRODUCT_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 REPO_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 VERSION_PATTERN = re.compile(r"^\d+(?:\.\d+)+$")
-MAJOR_PATTERN = re.compile(r"^\d+$")
+LINE_PATTERN = re.compile(r"^\d+(?:\.\d+)?$")
 INVALID_SHEET_CHARS = re.compile(r"[\[\]:*?/\\]")
 MAX_SHEET_TITLE_LENGTH = 31
 DEFAULT_SUPPORT_NOTE = "Получает все актуальные патчи."
@@ -23,17 +23,17 @@ DEFAULT_IN_USE_VERSIONS = ("2.15", "2.19", "3.0", "3.3", "3.10")
 
 
 @dataclass(frozen=True, slots=True)
-class MajorLineConfig:
-    """Конфигурация одной мажорной линии продукта.
+class VersionLineConfig:
+    """Конфигурация одной линии версий продукта.
 
     Attributes:
-        major: Номер мажорной линии.
+        line: Идентификатор линии: major (``3``) или minor (``3.5``).
         initial_latest: Начальная последняя версия линии.
         used_versions: Используемые минорные версии для матрицы поддержки.
         support_note: Текст политики поддержки линии.
     """
 
-    major: str
+    line: str
     initial_latest: str
     used_versions: tuple[str, ...]
     support_note: str = DEFAULT_SUPPORT_NOTE
@@ -41,7 +41,7 @@ class MajorLineConfig:
 
 @dataclass(frozen=True, slots=True)
 class ProductConfig:
-    """Конфигурация продукта, его репозиториев и мажорных линий.
+    """Конфигурация продукта, его репозиториев и линий версий.
 
     Attributes:
         key: Уникальный ключ продукта.
@@ -49,7 +49,7 @@ class ProductConfig:
         sheet_prefix: Префикс листов Excel.
         release_repos: Репозитории для сбора данных.
         tracking_repo: Репозиторий для отслеживания последних версий.
-        majors: Конфигурации мажорных линий.
+        lines: Конфигурации мажорных и минорных линий версий.
     """
 
     key: str
@@ -57,15 +57,15 @@ class ProductConfig:
     sheet_prefix: str
     release_repos: tuple[str, ...]
     tracking_repo: str
-    majors: tuple[MajorLineConfig, ...]
+    lines: tuple[VersionLineConfig, ...]
 
-    def major_map(self) -> dict[str, MajorLineConfig]:
-        """Возвращает отображение номера major в конфигурацию линии.
+    def line_map(self) -> dict[str, VersionLineConfig]:
+        """Возвращает отображение идентификатора линии в её конфигурацию.
 
         Returns:
-            Словарь ``major -> MajorLineConfig``.
+            Словарь ``line -> VersionLineConfig``.
         """
-        return {line.major: line for line in self.majors}
+        return {line.line: line for line in self.lines}
 
 
 def _split_list(value: str) -> tuple[str, ...]:
@@ -141,28 +141,28 @@ def _as_str(value: object, label: str, errors: list[str]) -> str:
     return ""
 
 
-def _parse_major_line(
-    major_key: object,
+def _parse_line(
+    line_key: object,
     raw_line: object,
     product_key: str,
     errors: list[str],
-) -> MajorLineConfig:
-    """Разбирает и валидирует конфигурацию одной мажорной линии.
+) -> VersionLineConfig:
+    """Разбирает и валидирует конфигурацию одной линии версий.
 
     Args:
-        major_key: Ключ major из YAML.
+        line_key: Ключ линии из YAML (``3`` или ``3.5``).
         raw_line: Сырое значение линии из YAML.
         product_key: Ключ продукта для сообщений об ошибках.
         errors: Список ошибок валидации для пополнения.
 
     Returns:
-        Конфигурация мажорной линии; при ошибках содержит пустые поля.
+        Конфигурация линии версий; при ошибках содержит пустые поля.
     """
-    major = str(major_key).strip()
-    prefix = f"products[{product_key}].majors[{major}]"
+    line = str(line_key).strip()
+    prefix = f"products[{product_key}].lines[{line}]"
     if not isinstance(raw_line, dict):
         errors.append(f"{prefix}: ожидается объект")
-        return MajorLineConfig(major=major, initial_latest="", used_versions=(), support_note="")
+        return VersionLineConfig(line=line, initial_latest="", used_versions=(), support_note="")
 
     initial_latest = _as_str(raw_line.get("initial_latest"), f"{prefix}.initial_latest", errors)
     raw_used = raw_line.get("used_versions")
@@ -185,8 +185,8 @@ def _parse_major_line(
         errors.append(f"{prefix}.support_note: ожидается непустая строка")
         support_note = DEFAULT_SUPPORT_NOTE
 
-    return MajorLineConfig(
-        major=major,
+    return VersionLineConfig(
+        line=line,
         initial_latest=initial_latest,
         used_versions=used_versions,
         support_note=support_note,
@@ -234,13 +234,15 @@ def _parse_product(index: int, raw_product: object, errors: list[str]) -> Produc
         errors,
     )
 
-    raw_majors = raw_product.get("majors")
-    majors: list[MajorLineConfig] = []
-    if isinstance(raw_majors, dict) and raw_majors:
-        for major_key, raw_line in raw_majors.items():
-            majors.append(_parse_major_line(major_key, raw_line, label, errors))
+    raw_lines = raw_product.get("lines")
+    if raw_lines is None:
+        raw_lines = raw_product.get("majors")
+    lines: list[VersionLineConfig] = []
+    if isinstance(raw_lines, dict) and raw_lines:
+        for line_key, raw_line in raw_lines.items():
+            lines.append(_parse_line(line_key, raw_line, label, errors))
     else:
-        errors.append(f"products[{label}].majors: ожидается непустой объект мажорных линий")
+        errors.append(f"products[{label}].lines: ожидается непустой объект линий версий")
 
     return ProductConfig(
         key=key,
@@ -248,7 +250,7 @@ def _parse_product(index: int, raw_product: object, errors: list[str]) -> Produc
         sheet_prefix=sheet_prefix,
         release_repos=release_repos,
         tracking_repo=tracking_repo,
-        majors=tuple(majors),
+        lines=tuple(lines),
     )
 
 
@@ -279,6 +281,54 @@ def parse_products_data(data: object) -> tuple[ProductConfig, ...]:
     if errors:
         raise ConfigError("; ".join(errors))
     return tuple(products)
+
+
+def _line_parts(line: str) -> tuple[str, ...]:
+    """Разбивает идентификатор линии версий на числовые компоненты.
+
+    Args:
+        line: Идентификатор линии, например ``3`` или ``3.5``.
+
+    Returns:
+        Кортеж компонентов линии.
+    """
+    return tuple(part for part in line.split(".") if part)
+
+
+def _lines_overlap(first: str, second: str) -> bool:
+    """Проверяет пересечение двух линий версий.
+
+    Args:
+        first: Первый идентификатор линии.
+        second: Второй идентификатор линии.
+
+    Returns:
+        ``True``, если одна линия включает другую или они совпадают.
+    """
+    first_parts = _line_parts(first)
+    second_parts = _line_parts(second)
+    shorter, longer = sorted((first_parts, second_parts), key=len)
+    return bool(shorter) and longer[: len(shorter)] == shorter
+
+
+def _version_belongs_to_line(version: str, line: str, *, allow_patch: bool) -> bool:
+    """Проверяет принадлежность версии заданной линии.
+
+    Args:
+        version: Строка версии, например ``3.5.17``.
+        line: Идентификатор линии ``3`` или ``3.5``.
+        allow_patch: Разрешать ли дополнительные компоненты после линии.
+
+    Returns:
+        ``True``, если версия относится к линии.
+    """
+    line_parts = _line_parts(line)
+    version_parts = tuple(version.split("."))
+    if not line_parts or version_parts[: len(line_parts)] != line_parts:
+        return False
+    if len(line_parts) == 1 or allow_patch:
+        return True
+    return len(version_parts) == len(line_parts)
 
 
 def validate_products(products: tuple[ProductConfig, ...]) -> None:
@@ -339,33 +389,56 @@ def validate_products(products: tuple[ProductConfig, ...]) -> None:
         elif product.tracking_repo not in product.release_repos:
             errors.append(f"{prefix}: tracking_repo должен входить в release_repos")
 
-        if not product.majors:
-            errors.append(f"{prefix}: не задано ни одной мажорной линии")
+        if not product.lines:
+            errors.append(f"{prefix}: не задано ни одной линии версий")
 
-        seen_majors: set[str] = set()
-        for line in product.majors:
-            major_label = f"{prefix}, major '{line.major}'"
-            if not MAJOR_PATTERN.match(line.major):
-                errors.append(f"{major_label}: major должен быть целым числом")
-            if line.major in seen_majors:
-                errors.append(f"{major_label}: мажорная линия повторяется")
-            seen_majors.add(line.major)
+        seen_lines: list[str] = []
+        for line in product.lines:
+            line_label = f"{prefix}, линия '{line.line}'"
+            if not LINE_PATTERN.match(line.line):
+                errors.append(
+                    f"{line_label}: линия должна иметь формат major или major.minor "
+                    "(например, 3 или 3.5)"
+                )
+            overlapping = [known for known in seen_lines if _lines_overlap(line.line, known)]
+            if overlapping:
+                if line.line in overlapping:
+                    errors.append(f"{line_label}: линия версий повторяется")
+                else:
+                    errors.append(
+                        f"{line_label}: линия пересекается с линией '{overlapping[0]}'"
+                    )
+            seen_lines.append(line.line)
 
             if not line.initial_latest or not VERSION_PATTERN.match(line.initial_latest):
-                errors.append(f"{major_label}: initial_latest должен быть версией вида 3.10.1")
-            elif line.initial_latest.split(".")[0] != line.major:
-                errors.append(f"{major_label}: initial_latest не относится к major {line.major}")
+                errors.append(
+                    f"{line_label}: initial_latest должен быть версией вида 3.10.1"
+                )
+            elif not _version_belongs_to_line(
+                line.initial_latest,
+                line.line,
+                allow_patch=True,
+            ):
+                errors.append(
+                    f"{line_label}: initial_latest не относится к линии {line.line}"
+                )
 
             if not line.used_versions:
-                errors.append(f"{major_label}: used_versions не может быть пустым")
+                errors.append(f"{line_label}: used_versions не может быть пустым")
             for version in line.used_versions:
                 if not VERSION_PATTERN.match(version):
-                    errors.append(f"{major_label}: некорректная версия '{version}'")
-                elif version.split(".")[0] != line.major:
-                    errors.append(f"{major_label}: версия '{version}' не относится к major {line.major}")
+                    errors.append(f"{line_label}: некорректная версия '{version}'")
+                elif not _version_belongs_to_line(
+                    version,
+                    line.line,
+                    allow_patch=len(_line_parts(line.line)) == 1,
+                ):
+                    errors.append(
+                        f"{line_label}: версия '{version}' не относится к линии {line.line}"
+                    )
 
             if not line.support_note:
-                errors.append(f"{major_label}: support_note не может быть пустым")
+                errors.append(f"{line_label}: support_note не может быть пустым")
 
         if product.sheet_prefix:
             for state in ("Open", "Closed"):
@@ -424,7 +497,7 @@ def _legacy_products(source: Mapping[str, str]) -> tuple[ProductConfig, ...] | N
     }
     in_use = _split_list(source.get("IN_USE_VERSIONS", "")) or DEFAULT_IN_USE_VERSIONS
 
-    majors: list[MajorLineConfig] = []
+    lines: list[VersionLineConfig] = []
     major_keys = sorted(
         {*initial.keys(), *(version.split(".")[0] for version in in_use)},
         key=lambda value: int(value) if value.isdigit() else value,
@@ -440,9 +513,9 @@ def _legacy_products(source: Mapping[str, str]) -> tuple[ProductConfig, ...] | N
             if major == "2"
             else DEFAULT_SUPPORT_NOTE
         )
-        majors.append(
-            MajorLineConfig(
-                major=major,
+        lines.append(
+            VersionLineConfig(
+                line=major,
                 initial_latest=initial_latest,
                 used_versions=used,
                 support_note=note,
@@ -458,7 +531,7 @@ def _legacy_products(source: Mapping[str, str]) -> tuple[ProductConfig, ...] | N
             sheet_prefix="OpenSearch",
             release_repos=tuple(core_repos),
             tracking_repo=core_tracking,
-            majors=tuple(majors),
+            lines=tuple(lines),
         )
     ]
     if dashboards_repos:
@@ -469,7 +542,7 @@ def _legacy_products(source: Mapping[str, str]) -> tuple[ProductConfig, ...] | N
                 sheet_prefix="Dashboards",
                 release_repos=dashboards_repos,
                 tracking_repo=dashboards_repos[0],
-                majors=tuple(majors),
+                lines=tuple(lines),
             )
         )
     return tuple(products)

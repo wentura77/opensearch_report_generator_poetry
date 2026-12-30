@@ -5,19 +5,19 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import Protocol
 
 from config import Settings
 from opensearch_report.errors import GitHubApiError
-from opensearch_report.github_client import GitHubClient
-from opensearch_report.major_detection import (
+from opensearch_report.line_detection import (
     advisory_is_closed,
-    advisory_major_states,
-    extract_issue_majors,
-    major_of_version,
+    advisory_line_states,
+    extract_issue_lines,
+    line_of_version,
 )
 from opensearch_report.models import (
     IssueItem,
-    MajorReport,
+    LineReport,
     ProductReport,
     RawAdvisory,
     RawIssue,
@@ -29,13 +29,12 @@ from opensearch_report.models import (
     SupportStatus,
 )
 from opensearch_report.product_config import DEFAULT_SUPPORT_NOTE, ProductConfig
-from opensearch_report.translator import Translator
 
 logger = logging.getLogger(__name__)
 
 MAX_RELEASE_NOTES = 6
 FALLBACK_RELEASE_NOTE = "Плановый выпуск исправлений и обновлений безопасности."
-DEFAULT_ADVISORY_TITLE = "Бюллетень безопасности OpenSearch"
+DEFAULT_ADVISORY_TITLE = "Бюллетень безопасности"
 DEFAULT_MILESTONE = "В работе / Без вехи"
 SUPPORTED_STATUS = "На поддержке"
 EOL_STATUS = "Не поддерживается"
@@ -47,6 +46,66 @@ SEVERITY_LABELS = {
     "medium": ("MEDIUM / СРЕДНИЙ", "badge-medium"),
     "low": ("LOW / НИЗКИЙ", "badge-low"),
 }
+
+
+class GitHubClientProtocol(Protocol):
+    """Контракт клиента GitHub API, необходимый сервису отчёта."""
+
+    def list_releases(
+        self,
+        repo: str,
+        *,
+        stop_before: datetime | None = ...,
+    ) -> list[RawRelease]:
+        """Загружает релизы репозитория.
+
+        Args:
+            repo: Репозиторий в формате ``owner/repo``.
+            stop_before: Дата остановки пагинации.
+
+        Returns:
+            Список релизов репозитория.
+        """
+        ...
+
+    def list_security_advisories(self, repo: str) -> list[RawAdvisory]:
+        """Загружает security advisories репозитория.
+
+        Args:
+            repo: Репозиторий в формате ``owner/repo``.
+
+        Returns:
+            Список advisory репозитория.
+        """
+        ...
+
+    def list_issues(self, repo: str, state: str, since: str) -> list[RawIssue]:
+        """Загружает issues репозитория в заданном состоянии.
+
+        Args:
+            repo: Репозиторий в формате ``owner/repo``.
+            state: Состояние issues (``open`` или ``closed``).
+            since: Начальная дата фильтра обновлений.
+
+        Returns:
+            Список issues репозитория.
+        """
+        ...
+
+
+class TranslatorProtocol(Protocol):
+    """Контракт переводчика, используемый при локализации отчёта."""
+
+    def translate_many(self, texts: Sequence[str]) -> dict[str, str]:
+        """Переводит набор текстов.
+
+        Args:
+            texts: Последовательность исходных текстов.
+
+        Returns:
+            Словарь ``оригинал -> перевод``.
+        """
+        ...
 
 
 def parse_version(version_str: str) -> tuple[int, ...]:
@@ -63,6 +122,21 @@ def parse_version(version_str: str) -> tuple[int, ...]:
         digits = "".join(ch for ch in part if ch.isdigit())
         parts.append(int(digits) if digits else 0)
     return tuple(parts)
+
+
+def normalize_version(version: str) -> str:
+    """Удаляет префикс ``v`` из тега версии для отображения и сравнения.
+
+    Args:
+        version: Строка версии или тег релиза.
+
+    Returns:
+        Версия без ведущей буквы ``v``/``V``.
+    """
+    normalized = version.strip()
+    if normalized[:1] in {"v", "V"}:
+        return normalized[1:]
+    return normalized
 
 
 def parse_github_dt(value: str) -> datetime | None:
@@ -178,57 +252,71 @@ def finalize_items(items: Sequence[IssueItem], limit: int) -> list[IssueItem]:
     return unique[:limit]
 
 
-def format_major_labels(labels: set[str]) -> str:
-    """Форматирует набор подписей мажорных линий.
+def _line_label_sort_key(label: str) -> tuple[int, tuple[int, ...], str]:
+    """Формирует ключ сортировки подписей линий и ``Other``.
 
     Args:
-        labels: Множество подписей major и/или ``Other``.
+        label: Подпись линии версий или ``Other``.
 
     Returns:
-        Строка с числовыми major по возрастанию, затем ``Other``.
+        Ключ, в котором числовые линии идут по возрастанию, затем ``Other``.
     """
-    numeric = sorted((label for label in labels if label.isdigit()), key=int)
-    others = sorted(label for label in labels if not label.isdigit())
-    return ", ".join([*numeric, *others])
+    if label == "Other":
+        return (1, (), label)
+    parts = tuple(int(part) for part in label.split(".") if part.isdigit())
+    return (0, parts, label)
+
+
+def format_line_labels(labels: set[str]) -> str:
+    """Форматирует набор подписей линий версий.
+
+    Args:
+        labels: Множество подписей линий и/или ``Other``.
+
+    Returns:
+        Строка с числовыми линиями по возрастанию, затем ``Other``.
+    """
+    ordered = sorted(labels, key=_line_label_sort_key)
+    return ", ".join(ordered)
 
 
 def build_summary_items(
-    items_by_major: Mapping[str, Sequence[IssueItem]],
+    items_by_line: Mapping[str, Sequence[IssueItem]],
     unassigned: Sequence[IssueItem],
     limit: int,
 ) -> list[SummaryItem]:
     """Строит дедуплицированную сводную таблицу Open/Closed продукта.
 
     Args:
-        items_by_major: Записи, сгруппированные по мажорным линиям.
-        unassigned: Записи без определённого major.
+        items_by_line: Записи, сгруппированные по линиям версий.
+        unassigned: Записи без определённой линии.
         limit: Максимальное количество строк сводной таблицы.
 
     Returns:
-        Отсортированные строки сводной таблицы с подписями major.
+        Отсортированные строки сводной таблицы с подписями линий.
     """
     grouped: dict[str, tuple[IssueItem, set[str]]] = {}
 
     def register(item: IssueItem, label: str) -> None:
-        """Регистрирует запись в сводной таблице и добавляет подпись major.
+        """Регистрирует запись в сводной таблице и добавляет подпись линии.
 
         Args:
             item: Запись issue или advisory.
-            label: Подпись мажорной линии или ``Other``.
+            label: Подпись линии версий или ``Other``.
         """
         key = item.url or item.id
         if key not in grouped:
             grouped[key] = (item, set())
         grouped[key][1].add(label)
 
-    for major, items in items_by_major.items():
+    for line, items in items_by_line.items():
         for item in items:
-            register(item, major)
+            register(item, line)
     for item in unassigned:
         register(item, "Other")
 
     summary = [
-        SummaryItem(major=format_major_labels(labels), item=item)
+        SummaryItem(line=format_line_labels(labels), item=item)
         for item, labels in grouped.values()
     ]
     summary.sort(key=lambda entry: entry.item.date, reverse=True)
@@ -239,30 +327,33 @@ def build_support_matrix(
     versions: Sequence[str],
     latest_version: str,
     support_note: str = DEFAULT_SUPPORT_NOTE,
+    *,
+    line: str = "",
 ) -> list[SupportStatus]:
-    """Строит матрицу статуса поддержки версий мажорной линии.
+    """Строит матрицу статуса поддержки версий линии.
 
     Args:
         versions: Используемые минорные версии.
         latest_version: Последняя известная версия линии.
         support_note: Текст политики поддержки.
+        line: Идентификатор линии для подписи в примечаниях.
 
     Returns:
         Список строк матрицы поддержки.
     """
     matrix: list[SupportStatus] = []
     for version in versions:
-        major = version.split(".")[0]
+        series = line or version.split(".")[0]
         latest = latest_version
         latest_minor = ".".join(latest.split(".")[:2]) if latest else ""
         if not latest:
             status = NO_DATA_STATUS
             badge_cls = "badge-eol"
-            note = f"Не удалось определить актуальный релиз серии {major}.x."
+            note = f"Не удалось определить актуальный релиз серии {series}.x."
         elif version == latest_minor:
             status = SUPPORTED_STATUS
             badge_cls = "badge-ok"
-            note = f"Актуальная минорная ветка серии {major}.x (текущий релиз — {latest})."
+            note = f"Актуальная минорная ветка серии {series}.x (текущий релиз — {latest})."
             if support_note:
                 note = f"{note} {support_note}"
         else:
@@ -317,7 +408,7 @@ def describe_vulnerabilities(vulnerabilities: Sequence[RawVulnerability]) -> str
     return "; ".join(parts)
 
 
-def localize_report(products: Sequence[ProductReport], translator: Translator) -> None:
+def localize_report(products: Sequence[ProductReport], translator: TranslatorProtocol) -> None:
     """Переводит релизы и записи всех продуктов на месте.
 
     Args:
@@ -327,14 +418,14 @@ def localize_report(products: Sequence[ProductReport], translator: Translator) -
     releases = [
         release
         for product in products
-        for major in product.majors
-        for release in major.releases
+        for line in product.lines
+        for release in line.releases
     ]
     item_lists: list[list[IssueItem]] = []
     for product in products:
-        for major in product.majors:
-            item_lists.append(major.open_items)
-            item_lists.append(major.closed_items)
+        for line in product.lines:
+            item_lists.append(line.open_items)
+            item_lists.append(line.closed_items)
         item_lists.append(product.unassigned_open)
         item_lists.append(product.unassigned_closed)
 
@@ -380,7 +471,7 @@ class RepositoryDataProvider:
         _client: Клиент GitHub API.
     """
 
-    def __init__(self, settings: Settings, client: GitHubClient) -> None:
+    def __init__(self, settings: Settings, client: GitHubClientProtocol) -> None:
         """Инициализирует провайдер данных репозиториев.
 
         Args:
@@ -486,8 +577,8 @@ class ReportService:
         self,
         settings: Settings,
         products: Sequence[ProductConfig],
-        client: GitHubClient,
-        translator: Translator,
+        client: GitHubClientProtocol,
+        translator: TranslatorProtocol,
     ) -> None:
         """Инициализирует сервис сбора отчёта.
 
@@ -533,44 +624,45 @@ class ReportService:
             snapshots: Снимки данных по репозиториям.
 
         Returns:
-            Отчёт продукта с мажорными линиями, релизами и сводками.
+            Отчёт продукта с линиями версий, релизами и сводками.
         """
         settings = self._settings
-        major_reports = {
-            line.major: MajorReport(
-                major=line.major,
+        line_reports = {
+            line.line: LineReport(
+                line=line.line,
                 latest_version=line.initial_latest,
             )
-            for line in product.majors
+            for line in product.lines
         }
+        configured_lines = tuple(line_reports)
 
         tracking_snapshot = snapshots.get(product.tracking_repo)
         if tracking_snapshot is not None:
             for raw in tracking_snapshot.releases:
-                major = major_of_version(raw.tag)
-                if major not in major_reports:
+                line = line_of_version(raw.tag, configured_lines)
+                if not line:
                     continue
                 published = parse_github_dt(raw.published_at)
                 if published is not None and published > settings.end_dt:
                     continue
-                current = major_reports[major].latest_version
-                if parse_version(raw.tag) > parse_version(current):
-                    major_reports[major].latest_version = raw.tag
+                current = line_reports[line].latest_version
+                normalized = normalize_version(raw.tag)
+                if parse_version(normalized) > parse_version(current):
+                    line_reports[line].latest_version = normalized
 
-        for line in product.majors:
-            report = major_reports[line.major]
+        for line_config in product.lines:
+            report = line_reports[line_config.line]
             report.support_matrix = build_support_matrix(
-                line.used_versions,
+                line_config.used_versions,
                 report.latest_version,
-                line.support_note,
+                line_config.support_note,
+                line=line_config.line,
             )
 
-        open_by_major: dict[str, list[IssueItem]] = {major: [] for major in major_reports}
-        closed_by_major: dict[str, list[IssueItem]] = {major: [] for major in major_reports}
+        open_by_line: dict[str, list[IssueItem]] = {line: [] for line in line_reports}
+        closed_by_line: dict[str, list[IssueItem]] = {line: [] for line in line_reports}
         unassigned_open: list[IssueItem] = []
         unassigned_closed: list[IssueItem] = []
-
-        configured_majors = tuple(major_reports)
         seen_advisory_urls: set[str] = set()
         seen_issue_urls: set[str] = set()
 
@@ -578,14 +670,14 @@ class ReportService:
             snapshot = snapshots.get(repo)
             if snapshot is None:
                 continue
-            self._collect_releases(product, repo, snapshot, major_reports)
+            self._collect_releases(product, repo, snapshot, line_reports)
             self._collect_advisories(
                 product,
                 repo,
                 snapshot,
-                configured_majors,
-                open_by_major,
-                closed_by_major,
+                configured_lines,
+                open_by_line,
+                closed_by_line,
                 unassigned_open,
                 unassigned_closed,
                 seen_advisory_urls,
@@ -593,39 +685,37 @@ class ReportService:
             self._collect_issues(
                 product,
                 repo,
-                snapshot,
-                configured_majors,
+                configured_lines,
                 "open",
                 snapshot.issues_open,
-                open_by_major,
+                open_by_line,
                 unassigned_open,
                 seen_issue_urls,
             )
             self._collect_issues(
                 product,
                 repo,
-                snapshot,
-                configured_majors,
+                configured_lines,
                 "closed",
                 snapshot.issues_closed,
-                closed_by_major,
+                closed_by_line,
                 unassigned_closed,
                 seen_issue_urls,
             )
 
         limit = settings.max_issues_per_tab
-        summary_open = build_summary_items(open_by_major, unassigned_open, limit)
-        summary_closed = build_summary_items(closed_by_major, unassigned_closed, limit)
-        for major_report in major_reports.values():
-            major_report.releases.sort(key=lambda release: release.date, reverse=True)
-            major_report.open_items = finalize_items(open_by_major[major_report.major], limit)
-            major_report.closed_items = finalize_items(closed_by_major[major_report.major], limit)
+        summary_open = build_summary_items(open_by_line, unassigned_open, limit)
+        summary_closed = build_summary_items(closed_by_line, unassigned_closed, limit)
+        for line_report in line_reports.values():
+            line_report.releases.sort(key=lambda release: release.date, reverse=True)
+            line_report.open_items = finalize_items(open_by_line[line_report.line], limit)
+            line_report.closed_items = finalize_items(closed_by_line[line_report.line], limit)
 
         return ProductReport(
             key=product.key,
             title=product.title,
             sheet_prefix=product.sheet_prefix,
-            majors=[major_reports[line.major] for line in product.majors],
+            lines=[line_reports[line.line] for line in product.lines],
             unassigned_open=finalize_items(unassigned_open, limit),
             unassigned_closed=finalize_items(unassigned_closed, limit),
             summary_open=summary_open,
@@ -637,24 +727,25 @@ class ReportService:
         product: ProductConfig,
         repo: str,
         snapshot: RepoSnapshot,
-        major_reports: dict[str, MajorReport],
+        line_reports: dict[str, LineReport],
     ) -> None:
-        """Добавляет релизы репозитория в соответствующие мажорные линии.
+        """Добавляет релизы репозитория в соответствующие линии версий.
 
         Args:
             product: Конфигурация продукта.
             repo: Репозиторий-источник релизов.
             snapshot: Снимок данных репозитория.
-            major_reports: Отчёты мажорных линий продукта.
+            line_reports: Отчёты линий версий продукта.
         """
         settings = self._settings
+        configured_lines = tuple(line_reports)
         for raw in snapshot.releases:
             if not in_period(raw.published_at, settings.start_dt, settings.end_dt):
                 continue
-            major = major_of_version(raw.tag)
-            if major not in major_reports:
+            line = line_of_version(raw.tag, configured_lines)
+            if not line:
                 continue
-            major_reports[major].releases.append(
+            line_reports[line].releases.append(
                 Release(
                     repo=repo.split("/")[1],
                     version=raw.tag,
@@ -662,7 +753,7 @@ class ReportService:
                     url=sanitize_url(raw.html_url),
                     notes=extract_release_notes(raw.body),
                     product_key=product.key,
-                    major=major,
+                    line=line,
                 )
             )
 
@@ -671,24 +762,24 @@ class ReportService:
         product: ProductConfig,
         repo: str,
         snapshot: RepoSnapshot,
-        configured_majors: tuple[str, ...],
-        open_by_major: dict[str, list[IssueItem]],
-        closed_by_major: dict[str, list[IssueItem]],
+        configured_lines: tuple[str, ...],
+        open_by_line: dict[str, list[IssueItem]],
+        closed_by_line: dict[str, list[IssueItem]],
         unassigned_open: list[IssueItem],
         unassigned_closed: list[IssueItem],
         seen_urls: set[str],
     ) -> None:
-        """Классифицирует advisories по мажорным линиям и статусам Open/Closed.
+        """Классифицирует advisories по линиям версий и статусам Open/Closed.
 
         Args:
             product: Конфигурация продукта.
             repo: Репозиторий-источник advisories.
             snapshot: Снимок данных репозитория.
-            configured_majors: Настроенные мажорные линии продукта.
-            open_by_major: Списки открытых записей по major.
-            closed_by_major: Списки закрытых записей по major.
-            unassigned_open: Открытые записи без major.
-            unassigned_closed: Закрытые записи без major.
+            configured_lines: Настроенные линии версий продукта.
+            open_by_line: Списки открытых записей по линиям.
+            closed_by_line: Списки закрытых записей по линиям.
+            unassigned_open: Открытые записи без линии.
+            unassigned_closed: Закрытые записи без линии.
             seen_urls: Множество уже обработанных URL/CVE.
         """
         settings = self._settings
@@ -701,7 +792,7 @@ class ReportService:
                 continue
             seen_urls.add(key)
 
-            states = advisory_major_states(raw.vulnerabilities, configured_majors)
+            states = advisory_line_states(raw.vulnerabilities, configured_lines)
             item = self._advisory_to_item(product, repo, raw, url, tuple(states))
             if not states:
                 if advisory_is_closed(raw.vulnerabilities):
@@ -709,11 +800,11 @@ class ReportService:
                 else:
                     unassigned_open.append(item)
                 continue
-            for major, is_closed in states.items():
+            for line, is_closed in states.items():
                 if is_closed:
-                    closed_by_major[major].append(item)
+                    closed_by_line[line].append(item)
                 else:
-                    open_by_major[major].append(item)
+                    open_by_line[line].append(item)
 
     @staticmethod
     def _advisory_to_item(
@@ -721,7 +812,7 @@ class ReportService:
         repo: str,
         raw: RawAdvisory,
         url: str,
-        majors: tuple[str, ...],
+        lines: tuple[str, ...],
     ) -> IssueItem:
         """Преобразует advisory в доменную запись отчёта.
 
@@ -730,7 +821,7 @@ class ReportService:
             repo: Репозиторий-источник.
             raw: Сырые данные advisory.
             url: Проверенная ссылка на advisory.
-            majors: Мажорные линии, затронутые advisory.
+            lines: Линии версий, затронутые advisory.
 
         Returns:
             Запись issue/advisory для отчёта.
@@ -745,32 +836,30 @@ class ReportService:
             title=raw.summary or DEFAULT_ADVISORY_TITLE,
             url=url,
             product_key=product.key,
-            majors=majors,
+            lines=lines,
         )
 
     def _collect_issues(
         self,
         product: ProductConfig,
         repo: str,
-        snapshot: RepoSnapshot,
-        configured_majors: tuple[str, ...],
+        configured_lines: tuple[str, ...],
         state: str,
         raw_issues: Sequence[RawIssue],
-        items_by_major: dict[str, list[IssueItem]],
+        items_by_line: dict[str, list[IssueItem]],
         unassigned: list[IssueItem],
         seen_urls: set[str],
     ) -> None:
-        """Классифицирует issues репозитория по мажорным линиям.
+        """Классифицирует issues репозитория по линиям версий.
 
         Args:
             product: Конфигурация продукта.
             repo: Репозиторий-источник issues.
-            snapshot: Снимок данных репозитория.
-            configured_majors: Настроенные мажорные линии продукта.
+            configured_lines: Настроенные линии версий продукта.
             state: Состояние issues (``open`` или ``closed``).
             raw_issues: Сырые issues репозитория.
-            items_by_major: Списки записей по major.
-            unassigned: Список записей без major.
+            items_by_line: Списки записей по линиям.
+            unassigned: Список записей без линии.
             seen_urls: Множество уже обработанных URL/issues.
         """
         settings = self._settings
@@ -786,13 +875,13 @@ class ReportService:
                 continue
             seen_urls.add(key)
 
-            majors = extract_issue_majors(raw.milestone, raw.labels, configured_majors)
-            item = self._issue_to_item(product, repo, raw, target_date, url, majors)
-            if not majors:
+            lines = extract_issue_lines(raw.milestone, raw.labels, configured_lines)
+            item = self._issue_to_item(product, repo, raw, target_date, url, lines)
+            if not lines:
                 unassigned.append(item)
                 continue
-            for major in majors:
-                items_by_major[major].append(item)
+            for line in lines:
+                items_by_line[line].append(item)
 
     @staticmethod
     def _issue_to_item(
@@ -801,7 +890,7 @@ class ReportService:
         raw: RawIssue,
         target_date: str,
         url: str,
-        majors: tuple[str, ...],
+        lines: tuple[str, ...],
     ) -> IssueItem:
         """Преобразует issue в доменную запись отчёта.
 
@@ -811,7 +900,7 @@ class ReportService:
             raw: Сырые данные issue.
             target_date: Дата создания или закрытия для отчёта.
             url: Проверенная ссылка на issue.
-            majors: Мажорные линии issue.
+            lines: Линии версий issue.
 
         Returns:
             Запись issue для отчёта.
@@ -827,5 +916,5 @@ class ReportService:
             title=raw.title,
             url=url,
             product_key=product.key,
-            majors=majors,
+            lines=lines,
         )

@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from typing import Protocol, cast
 
 try:
     from deep_translator import GoogleTranslator
@@ -20,7 +21,22 @@ CACHE_MAX_ENTRIES = 2048
 MAX_RETRIES = 3
 
 
-def _default_translator_factory():
+class TranslationBackend(Protocol):
+    """Контракт объекта переводчика, используемого Translator."""
+
+    def translate(self, text: str) -> str:
+        """Переводит одну строку текста.
+
+        Args:
+            text: Исходный текст.
+
+        Returns:
+            Переведённый текст.
+        """
+        ...
+
+
+def _default_translator_factory() -> TranslationBackend:
     """Создаёт переводчик Google Translate с английского на русский.
 
     Returns:
@@ -54,7 +70,7 @@ class Translator:
         enabled: bool,
         request_delay: float = 0.3,
         workers: int = 4,
-        translator_factory: Callable[[], object] | None = None,
+        translator_factory: Callable[[], TranslationBackend] | None = None,
     ) -> None:
         """Инициализирует переводчик.
 
@@ -67,7 +83,9 @@ class Translator:
         self._enabled = enabled and (translator_factory is not None or HAS_TRANSLATOR)
         self._request_delay = max(request_delay, 0.0)
         self._workers = max(workers, 1)
-        self._factory = translator_factory or _default_translator_factory
+        self._factory: Callable[[], TranslationBackend] = (
+            translator_factory or _default_translator_factory
+        )
         self._translator_local = threading.local()
         self._rate_lock = threading.Lock()
         self._last_request_ts = 0.0
@@ -76,13 +94,16 @@ class Translator:
         self._warn_lock = threading.Lock()
         self._is_unavailable_warned = False
 
-    def _get_translator(self):
+    def _get_translator(self) -> TranslationBackend:
         """Возвращает thread-local объект переводчика, создавая его при необходимости.
 
         Returns:
             Объект переводчика текущего потока.
         """
-        translator = getattr(self._translator_local, "translator", None)
+        translator = cast(
+            TranslationBackend | None,
+            getattr(self._translator_local, "translator", None),
+        )
         if translator is None:
             translator = self._factory()
             self._translator_local.translator = translator

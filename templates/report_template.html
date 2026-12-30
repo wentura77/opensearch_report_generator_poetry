@@ -85,12 +85,12 @@
   <h2>{{ title }}</h2>
   {% if entries %}
   <table>
-    <thead><tr><th style="width: 8%;">Major</th><th style="width: 13%;">ID</th><th style="width: 13%;">Тип</th><th style="width: 10%;">Риск</th><th style="width: 56%;">Описание и ссылка</th></tr></thead>
+    <thead><tr><th style="width: 8%;">Линия</th><th style="width: 13%;">ID</th><th style="width: 13%;">Тип</th><th style="width: 10%;">Риск</th><th style="width: 56%;">Описание и ссылка</th></tr></thead>
     <tbody>
       {% for entry in entries %}
       {% set i = entry.item %}
       <tr>
-        <td><strong>{{ entry.major }}</strong></td>
+        <td><strong>{{ entry.line }}</strong></td>
         <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
         <td>{{ i.type }}</td>
         <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% elif 'Low' in i.severity %}badge-low{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
@@ -109,11 +109,11 @@
     <tr><th>Сводка по категориям</th><td>
       <ul>
       {% for p in products %}
-        {% for m in p.majors %}
-        <li>{{ p.title }} {{ m.major }}.x — открыто: <strong>{{ m.open_count }}</strong>, закрыто: <strong>{{ m.closed_count }}</strong>, макс. риск: <span class="badge {{ m.max_badge }}">{{ m.max_severity }}</span></li>
+        {% for m in p.lines %}
+        <li>{{ p.title }} {{ m.line }}.x — открыто: <strong>{{ m.open_count }}</strong>, закрыто: <strong>{{ m.closed_count }}</strong>, макс. риск: <span class="badge {{ m.max_badge }}">{{ m.max_severity }}</span></li>
         {% endfor %}
         {% if p.has_unassigned %}
-        <li>{{ p.title }} Other (мажор не определён) — открыто: <strong>{{ p.unassigned_open|length }}</strong>, закрыто: <strong>{{ p.unassigned_closed|length }}</strong>, макс. риск: <span class="badge {{ p.unassigned_max_badge }}">{{ p.unassigned_max_severity }}</span></li>
+        <li>{{ p.title }} Other (линия не определена) — открыто: <strong>{{ p.unassigned_open|length }}</strong>, закрыто: <strong>{{ p.unassigned_closed|length }}</strong>, макс. риск: <span class="badge {{ p.unassigned_max_badge }}">{{ p.unassigned_max_severity }}</span></li>
         {% endif %}
       {% endfor %}
       </ul>
@@ -126,7 +126,7 @@
     <thead>
       <tr>
         <th style="width: 28%;">Продукт</th>
-        <th style="width: 12%;">Major</th>
+        <th style="width: 12%;">Линия</th>
         <th style="width: 18%;">Последняя версия</th>
         <th style="width: 12%;">Открыто</th>
         <th style="width: 12%;">Закрыто</th>
@@ -135,10 +135,10 @@
     </thead>
     <tbody>
       {% for p in products %}
-        {% for m in p.majors %}
+        {% for m in p.lines %}
         <tr>
           <td><strong>{{ p.title }}</strong></td>
-          <td>{{ m.major }}.x</td>
+          <td>{{ m.line }}.x</td>
           <td>{{ m.latest_version }}</td>
           <td>{{ m.open_count }}</td>
           <td>{{ m.closed_count }}</td>
@@ -162,10 +162,10 @@
   <h2>2. Выпущенные релизы</h2>
   {% set ns = namespace(releases_found=false) %}
   {% for p in products %}
-    {% for m in p.majors %}
+    {% for m in p.lines %}
       {% if m.releases %}
         {% set ns.releases_found = true %}
-        <h3>{{ p.title }} {{ m.major }}.x</h3>
+        <h3>{{ p.title }} {{ m.line }}.x</h3>
         {% for r in m.releases %}
         <div class="card">
           <h3>{{ r.repo }} {{ r.version }} ({{ r.date }}) — <a href="{{ r.url }}">{{ r.url }}</a></h3>
@@ -183,9 +183,9 @@
 
   {% set ns = namespace(section=2) %}
   {% for p in products %}
-    {% for m in p.majors %}
+    {% for m in p.lines %}
       {% set ns.section = ns.section + 1 %}
-      <h2>{{ ns.section }}. {{ p.title }} {{ m.major }}.x — статус поддержки</h2>
+      <h2>{{ ns.section }}. {{ p.title }} {{ m.line }}.x — статус поддержки</h2>
       <table>
         <thead><tr><th style="width: 18%;">Версия</th><th style="width: 26%;">Статус поддержки</th><th style="width: 56%;">Примечание и целевой путь обновления</th></tr></thead>
         <tbody>

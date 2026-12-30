@@ -6,7 +6,7 @@ import config
 from opensearch_report.excel_exporter import export_excel
 from opensearch_report.models import (
     IssueItem,
-    MajorReport,
+    LineReport,
     ProductReport,
     Release,
     ReportData,
@@ -21,7 +21,7 @@ BASE_ENV = {
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 
 
-def make_data():
+def make_data() -> ReportData:
     open_item = IssueItem(
         "#1",
         "OpenSearch",
@@ -32,7 +32,7 @@ def make_data():
         "<script>alert(1)</script> & bug",
         "https://example.com/?a=1&b=2",
         product_key="opensearch",
-        majors=("3",),
+        lines=("3",),
     )
     other_item = IssueItem(
         "#2",
@@ -55,7 +55,7 @@ def make_data():
         "Closed issue",
         "https://example.com/closed",
         product_key="opensearch",
-        majors=("2",),
+        lines=("2",),
     )
     return ReportData(
         products=[
@@ -63,9 +63,9 @@ def make_data():
                 key="opensearch",
                 title="OpenSearch",
                 sheet_prefix="OpenSearch",
-                majors=[
-                    MajorReport(
-                        major="2",
+                lines=[
+                    LineReport(
+                        line="2",
                         latest_version="2.19.9",
                         support_matrix=[
                             SupportStatus("2.19", "На поддержке", "badge-ok", "Актуальная ветка")
@@ -78,13 +78,13 @@ def make_data():
                                 url="https://example/release",
                                 notes=["Пункт changelog"],
                                 product_key="opensearch",
-                                major="2",
+                                line="2",
                             )
                         ],
                         closed_items=[closed_item],
                     ),
-                    MajorReport(
-                        major="3",
+                    LineReport(
+                        line="3",
                         latest_version="3.10.1",
                         support_matrix=[
                             SupportStatus("3.10", "На поддержке", "badge-ok", "Актуальная ветка")
@@ -103,15 +103,15 @@ def make_data():
                 key="dashboards",
                 title="OpenSearch Dashboards",
                 sheet_prefix="Dashboards",
-                majors=[
-                    MajorReport(major="3", latest_version="3.10.1"),
+                lines=[
+                    LineReport(line="3", latest_version="3.10.1"),
                 ],
             ),
         ]
     )
 
 
-def test_render_html_escapes_untrusted_titles_and_urls():
+def test_render_html_escapes_untrusted_titles_and_urls() -> None:
     settings = config.load_settings(BASE_ENV)
     html = render_report_html(make_data(), settings, TEMPLATES_DIR, generated_at="2026-12-29 00:00 UTC")
     assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; bug" in html
@@ -123,7 +123,7 @@ def test_render_html_escapes_untrusted_titles_and_urls():
     assert "сводно" in html
 
 
-def test_export_excel_creates_summary_sheets_and_rows(tmp_path):
+def test_export_excel_creates_summary_sheets_and_rows(tmp_path: Path) -> None:
     settings = config.load_settings(BASE_ENV)
     xlsx_path = tmp_path / "report.xlsx"
     export_excel(xlsx_path, make_data(), settings)
@@ -138,7 +138,7 @@ def test_export_excel_creates_summary_sheets_and_rows(tmp_path):
         "Dashboards-Closed",
     ]
     issue_sheet = workbook["OpenSearch-Open"]
-    assert issue_sheet["A1"].value == "Major"
+    assert issue_sheet["A1"].value == "Линия"
     assert issue_sheet["B1"].value == "ID / CVE"
     assert issue_sheet["A2"].value == "3"
     assert issue_sheet["B2"].value == "#1"
@@ -164,7 +164,7 @@ def test_export_excel_creates_summary_sheets_and_rows(tmp_path):
     assert "На поддержке" in values
 
 
-def test_export_excel_handles_empty_releases(tmp_path):
+def test_export_excel_handles_empty_releases(tmp_path: Path) -> None:
     settings = config.load_settings(BASE_ENV)
     empty = ReportData(
         products=[
@@ -172,7 +172,7 @@ def test_export_excel_handles_empty_releases(tmp_path):
                 key="opensearch",
                 title="OpenSearch",
                 sheet_prefix="OpenSearch",
-                majors=[MajorReport(major="3", latest_version="3.10.1")],
+                lines=[LineReport(line="3", latest_version="3.10.1")],
             )
         ]
     )
@@ -184,7 +184,7 @@ def test_export_excel_handles_empty_releases(tmp_path):
     assert workbook["OpenSearch-Closed"].max_row == 1
 
 
-def test_export_pdf_creates_non_empty_pdf(tmp_path):
+def test_export_pdf_creates_non_empty_pdf(tmp_path: Path) -> None:
     settings = config.load_settings(BASE_ENV)
     html_path = tmp_path / "report.html"
     pdf_path = tmp_path / "report.pdf"
@@ -194,3 +194,33 @@ def test_export_pdf_creates_non_empty_pdf(tmp_path):
     assert pdf_path.exists()
     assert pdf_path.stat().st_size > 1000
     assert pdf_path.read_bytes().startswith(b"%PDF")
+
+
+def test_render_html_displays_minor_line_labels() -> None:
+    settings = config.load_settings(BASE_ENV)
+    item = IssueItem(
+        "#10",
+        "etcd",
+        "Bug",
+        "High",
+        "2026-12-01",
+        "3.5.37",
+        "ETCD issue",
+        "https://example.com/etcd/10",
+        product_key="etcd",
+        lines=("3.5",),
+    )
+    data = ReportData(
+        products=[
+            ProductReport(
+                key="etcd",
+                title="ETCD",
+                sheet_prefix="ETCD",
+                lines=[LineReport(line="3.5", latest_version="3.5.37", open_items=[item])],
+                summary_open=[SummaryItem("3.5", item)],
+            )
+        ]
+    )
+    html = render_report_html(data, settings, TEMPLATES_DIR, generated_at="2026-12-29 00:00 UTC")
+    assert "ETCD 3.5.x" in html
+    assert "<strong>3.5</strong>" in html

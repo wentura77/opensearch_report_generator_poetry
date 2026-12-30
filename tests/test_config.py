@@ -6,7 +6,7 @@ import config
 from opensearch_report.errors import ConfigError
 
 
-def test_env_helpers_parse_values():
+def test_env_helpers_parse_values() -> None:
     env = {
         "BOOL_TRUE": "yes",
         "BOOL_FALSE": "off",
@@ -22,14 +22,14 @@ def test_env_helpers_parse_values():
     assert config._env_float({"FLOAT": "bad"}, "FLOAT", 1.0) == 1.0
 
 
-def test_parse_iso_utc_handles_naive_and_zulu():
+def test_parse_iso_utc_handles_naive_and_zulu() -> None:
     zulu = config._parse_iso_utc("2026-12-01T00:00:00Z")
     naive = config._parse_iso_utc("2026-12-01T00:00:00")
     assert zulu == naive
     assert zulu.tzinfo is not None
 
 
-def test_get_previous_month_range_uses_previous_calendar_month():
+def test_get_previous_month_range_uses_previous_calendar_month() -> None:
     now = datetime(2026, 1, 15, 12, 0, 0, tzinfo=timezone.utc)
     start, end, label = config.get_previous_month_range(now)
     assert start == "2025-12-01T00:00:00Z"
@@ -37,7 +37,7 @@ def test_get_previous_month_range_uses_previous_calendar_month():
     assert label == "Декабрь 2025"
 
 
-def test_load_settings_parses_env_and_defaults():
+def test_load_settings_parses_env_and_defaults() -> None:
     settings = config.load_settings({})
     assert settings.start_dt == datetime(2026, 12, 1, tzinfo=timezone.utc)
     assert settings.end_dt.microsecond == 999999
@@ -47,7 +47,7 @@ def test_load_settings_parses_env_and_defaults():
     assert settings.enable_auto_translate is True
 
 
-def test_load_settings_reads_custom_global_values():
+def test_load_settings_reads_custom_global_values() -> None:
     settings = config.load_settings(
         {
             "PRODUCTS_FILE": "custom.yaml",
@@ -66,12 +66,12 @@ def test_load_settings_reads_custom_global_values():
     assert settings.request_timeout == 30
 
 
-def test_load_settings_rejects_bad_dates():
+def test_load_settings_rejects_bad_dates() -> None:
     with pytest.raises(ConfigError):
         config.load_settings({"START_DATE": "not-a-date"})
 
 
-def test_validate_settings_reports_all_errors():
+def test_validate_settings_reports_all_errors() -> None:
     settings = config.load_settings(
         {
             "START_DATE": "2026-12-31T00:00:00Z",
@@ -101,5 +101,5 @@ def test_validate_settings_reports_all_errors():
         assert expected in message
 
 
-def test_validate_settings_accepts_valid_settings():
+def test_validate_settings_accepts_valid_settings() -> None:
     config.validate_settings(config.load_settings({}))
