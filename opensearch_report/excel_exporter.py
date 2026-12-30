@@ -7,7 +7,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from config import Settings
-from opensearch_report.models import IssueItem, ReportData, SupportStatus
+from opensearch_report.models import IssueItem, ReportData, SummaryItem, SupportStatus
 from opensearch_report.report_service import resolve_max_severity
 
 
@@ -211,10 +211,10 @@ def _build_releases_sheet(wb: openpyxl.Workbook, data: ReportData, styles: _Styl
         ws.column_dimensions[get_column_letter(idx)].width = width
 
 
-def _populate_issue_tab(
+def _populate_summary_tab(
     wb: openpyxl.Workbook,
     title: str,
-    items: list[IssueItem],
+    entries: list[SummaryItem],
     date_column_name: str,
     styles: _Styles,
 ) -> None:
@@ -222,6 +222,7 @@ def _populate_issue_tab(
     ws.views.sheetView[0].showGridLines = True
     ws.freeze_panes = "A2"
     headers = [
+        "Major",
         "ID / CVE",
         "Компонент",
         "Тип",
@@ -235,9 +236,11 @@ def _populate_issue_tab(
     _style_header_row(ws, 1, len(headers), styles)
     ws.row_dimensions[1].height = 24
 
-    for item in items:
+    for entry in entries:
+        item = entry.item
         ws.append(
             [
+                entry.major,
                 item.id,
                 item.component,
                 item.type,
@@ -252,8 +255,8 @@ def _populate_issue_tab(
         _style_issue_row(ws.cell, row_idx, len(headers), item, styles)
 
     if ws.max_row > 1:
-        ws.auto_filter.ref = f"A1:H{ws.max_row}"
-    for idx, width in enumerate([18, 22, 16, 15, 16, 26, 58, 42], start=1):
+        ws.auto_filter.ref = f"A1:I{ws.max_row}"
+    for idx, width in enumerate([12, 18, 22, 16, 15, 16, 26, 58, 42], start=1):
         ws.column_dimensions[get_column_letter(idx)].width = width
 
 
@@ -262,7 +265,7 @@ def _style_issue_row(get_cell, row_idx: int, col_count: int, item: IssueItem, st
         cell = get_cell(row=row_idx, column=col_idx)
         cell.border = styles.border
         cell.alignment = Alignment(wrap_text=True, vertical="top")
-        if col_idx == 4:
+        if col_idx == 5:
             severity = item.severity.lower()
             if "high" in severity or "critical" in severity:
                 cell.fill = styles.fill_high
@@ -272,7 +275,7 @@ def _style_issue_row(get_cell, row_idx: int, col_count: int, item: IssueItem, st
                 cell.font = styles.font_medium
             else:
                 cell.font = styles.font_body
-        elif col_idx == 8 and item.url:
+        elif col_idx == 9 and item.url:
             cell.hyperlink = item.url
             cell.font = styles.font_link
         else:
@@ -280,40 +283,24 @@ def _style_issue_row(get_cell, row_idx: int, col_count: int, item: IssueItem, st
 
 
 def export_excel(path: str | Path, data: ReportData, settings: Settings) -> None:
-    """Сохраняет многопродуктовый ReportData в Excel-книгу с динамическими вкладками."""
+    """Сохраняет многопродуктовый ReportData в Excel-книгу со сводными вкладками."""
     wb = openpyxl.Workbook()
     styles = _Styles()
     _build_overview(wb.active, data, settings, styles)
     _build_releases_sheet(wb, data, styles)
     for product in data.products:
-        for major in product.majors:
-            _populate_issue_tab(
-                wb,
-                f"{product.sheet_prefix}-{major.major}-Open",
-                major.open_items,
-                "Дата создания",
-                styles,
-            )
-            _populate_issue_tab(
-                wb,
-                f"{product.sheet_prefix}-{major.major}-Closed",
-                major.closed_items,
-                "Дата закрытия",
-                styles,
-            )
-        if product.unassigned_open or product.unassigned_closed:
-            _populate_issue_tab(
-                wb,
-                f"{product.sheet_prefix}-Other-Open",
-                product.unassigned_open,
-                "Дата создания",
-                styles,
-            )
-            _populate_issue_tab(
-                wb,
-                f"{product.sheet_prefix}-Other-Closed",
-                product.unassigned_closed,
-                "Дата закрытия",
-                styles,
-            )
+        _populate_summary_tab(
+            wb,
+            f"{product.sheet_prefix}-Open",
+            product.summary_open,
+            "Дата создания",
+            styles,
+        )
+        _populate_summary_tab(
+            wb,
+            f"{product.sheet_prefix}-Closed",
+            product.summary_closed,
+            "Дата закрытия",
+            styles,
+        )
     wb.save(path)

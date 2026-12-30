@@ -1,7 +1,7 @@
 """Бизнес-логика сбора и подготовки данных многопродуктового отчёта OpenSearch."""
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -25,6 +25,7 @@ from opensearch_report.models import (
     RawVulnerability,
     Release,
     ReportData,
+    SummaryItem,
     SupportStatus,
 )
 from opensearch_report.product_config import DEFAULT_SUPPORT_NOTE, ProductConfig
@@ -123,6 +124,41 @@ def finalize_items(items: Sequence[IssueItem], limit: int) -> list[IssueItem]:
         unique.append(item)
     unique.sort(key=lambda item: item.date, reverse=True)
     return unique[:limit]
+
+
+def format_major_labels(labels: set[str]) -> str:
+    """Сортирует подписи мажорных линий: числовые по возрастанию, затем Other."""
+    numeric = sorted((label for label in labels if label.isdigit()), key=int)
+    others = sorted(label for label in labels if not label.isdigit())
+    return ", ".join([*numeric, *others])
+
+
+def build_summary_items(
+    items_by_major: Mapping[str, Sequence[IssueItem]],
+    unassigned: Sequence[IssueItem],
+    limit: int,
+) -> list[SummaryItem]:
+    """Строит дедуплицированную сводную таблицу Open/Closed по продукту."""
+    grouped: dict[str, tuple[IssueItem, set[str]]] = {}
+
+    def register(item: IssueItem, label: str) -> None:
+        key = item.url or item.id
+        if key not in grouped:
+            grouped[key] = (item, set())
+        grouped[key][1].add(label)
+
+    for major, items in items_by_major.items():
+        for item in items:
+            register(item, major)
+    for item in unassigned:
+        register(item, "Other")
+
+    summary = [
+        SummaryItem(major=format_major_labels(labels), item=item)
+        for item, labels in grouped.values()
+    ]
+    summary.sort(key=lambda entry: entry.item.date, reverse=True)
+    return summary[:limit]
 
 
 def build_support_matrix(
@@ -398,6 +434,8 @@ class ReportService:
             )
 
         limit = settings.max_issues_per_tab
+        summary_open = build_summary_items(open_by_major, unassigned_open, limit)
+        summary_closed = build_summary_items(closed_by_major, unassigned_closed, limit)
         for major_report in major_reports.values():
             major_report.releases.sort(key=lambda release: release.date, reverse=True)
             major_report.open_items = finalize_items(open_by_major[major_report.major], limit)
@@ -410,6 +448,8 @@ class ReportService:
             majors=[major_reports[line.major] for line in product.majors],
             unassigned_open=finalize_items(unassigned_open, limit),
             unassigned_closed=finalize_items(unassigned_closed, limit),
+            summary_open=summary_open,
+            summary_closed=summary_closed,
         )
 
     def _collect_releases(

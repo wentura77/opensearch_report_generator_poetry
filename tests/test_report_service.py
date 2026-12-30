@@ -17,10 +17,12 @@ from opensearch_report.models import (
 from opensearch_report.product_config import MajorLineConfig, ProductConfig
 from opensearch_report.report_service import (
     ReportService,
+    build_summary_items,
     build_support_matrix,
     detect_type_and_severity,
     extract_release_notes,
     finalize_items,
+    format_major_labels,
     in_period,
     localize_report,
     parse_version,
@@ -162,6 +164,27 @@ def test_finalize_items_deduplicates_sorts_and_limits():
 def test_resolve_max_severity(severities, expected):
     items = [make_item(severity=severity) for severity in severities]
     assert resolve_max_severity(items) == expected
+
+
+def test_format_major_labels_sorts_numeric_and_other():
+    assert format_major_labels({"3", "2", "Other"}) == "2, 3, Other"
+    assert format_major_labels({"Other"}) == "Other"
+
+
+def test_build_summary_items_deduplicates_joins_majors_and_limits():
+    shared = make_item(id="#1", url="u1", date="2026-12-05")
+    second = make_item(id="#2", url="u2", date="2026-12-06")
+    other = make_item(id="#3", url="u3", date="2026-12-04")
+    summary = build_summary_items(
+        {"2": [shared, second], "3": [shared]},
+        [other],
+        limit=2,
+    )
+    assert [(entry.major, entry.item.id) for entry in summary] == [
+        ("2", "#2"),
+        ("2, 3", "#1"),
+    ]
+    assert build_summary_items({}, [other], limit=5)[0].major == "Other"
 
 
 def test_build_support_matrix_handles_supported_eol_and_missing():
@@ -380,6 +403,23 @@ def test_report_service_collects_products_majors_and_other():
     assert major2.open_items[0].severity == "Medium"
     assert opensearch.unassigned_open[0].versions == "see advisory (патч ожидается)"
 
+    assert [(entry.major, entry.item.id) for entry in opensearch.summary_open] == [
+        ("Other", "CVE-5"),
+        ("2", "CVE-2"),
+        ("2, 3", "#12"),
+        ("3", "#10"),
+        ("Other", "#13"),
+        ("Other", "#14"),
+    ]
+    assert [(entry.major, entry.item.id) for entry in opensearch.summary_closed] == [
+        ("3", "#22"),
+        ("2", "#20"),
+        ("Other", "CVE-4"),
+        ("3", "CVE-3"),
+        ("2", "CVE-1"),
+    ]
+    assert opensearch.summary_open[0].item.title == "RU:Summary five"
+
     assert {row.version for row in major2.support_matrix} == {"2.15", "2.19"}
     assert major2.support_matrix[1].status == "На поддержке"
     assert "4.0" in major2.support_matrix[1].note
@@ -392,7 +432,55 @@ def test_report_service_collects_products_majors_and_other():
     assert [item.id for item in dashboards.unassigned_open] == ["#31"]
     assert dashboards.unassigned_closed == []
     assert [release.version for release in dashboards.releases] == ["2.19.9", "3.10.1"]
+    assert [(entry.major, entry.item.id) for entry in dashboards.summary_open] == [
+        ("Other", "#31"),
+        ("3", "#30"),
+    ]
+    assert dashboards.summary_closed == []
     assert len(data.all_releases()) == 4
+
+
+def test_summary_splits_mixed_advisory_status_by_major():
+    repo = "owner/repo"
+    products = (
+        ProductConfig(
+            key="custom",
+            title="Custom",
+            sheet_prefix="Custom",
+            release_repos=(repo,),
+            tracking_repo=repo,
+            majors=(
+                MajorLineConfig("2", "2.19.9", ("2.19",)),
+                MajorLineConfig("3", "3.10.1", ("3.10",)),
+            ),
+        ),
+    )
+
+    class MixedClient(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.releases[repo] = []
+            self.advisories[repo] = [
+                RawAdvisory(
+                    "2026-12-05T00:00:00Z",
+                    "https://example/mixed",
+                    "CVE-9",
+                    "Mixed advisory",
+                    "high",
+                    (
+                        RawVulnerability(">= 2.0.0, < 2.19.1", "2.19.1"),
+                        RawVulnerability(">= 3.0.0, < 3.10.1", None),
+                    ),
+                )
+            ]
+            self.issues[(repo, "open")] = []
+            self.issues[(repo, "closed")] = []
+
+    settings = config.load_settings(BASE_ENV)
+    data = ReportService(settings, products, MixedClient(), FakeTranslator()).collect()
+    product = data.products[0]
+    assert [(entry.major, entry.item.id) for entry in product.summary_open] == [("3", "CVE-9")]
+    assert [(entry.major, entry.item.id) for entry in product.summary_closed] == [("2", "CVE-9")]
 
 
 def test_repository_data_provider_caches_shared_repositories():

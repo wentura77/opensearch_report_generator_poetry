@@ -10,6 +10,7 @@ from opensearch_report.models import (
     ProductReport,
     Release,
     ReportData,
+    SummaryItem,
     SupportStatus,
 )
 from opensearch_report.pdf_exporter import export_pdf, render_report_html
@@ -44,6 +45,18 @@ def make_data():
         "https://example.com/other",
         product_key="opensearch",
     )
+    closed_item = IssueItem(
+        "#3",
+        "OpenSearch",
+        "Enhancement",
+        "Medium",
+        "2026-12-03",
+        "2.19",
+        "Closed issue",
+        "https://example.com/closed",
+        product_key="opensearch",
+        majors=("2",),
+    )
     return ReportData(
         products=[
             ProductReport(
@@ -68,6 +81,7 @@ def make_data():
                                 major="2",
                             )
                         ],
+                        closed_items=[closed_item],
                     ),
                     MajorReport(
                         major="3",
@@ -79,6 +93,11 @@ def make_data():
                     ),
                 ],
                 unassigned_open=[other_item],
+                summary_open=[
+                    SummaryItem("3", open_item),
+                    SummaryItem("Other", other_item),
+                ],
+                summary_closed=[SummaryItem("2", closed_item)],
             ),
             ProductReport(
                 key="dashboards",
@@ -101,9 +120,10 @@ def test_render_html_escapes_untrusted_titles_and_urls():
     assert "OpenSearch 3.x" in html
     assert "OpenSearch Dashboards 3.x" in html
     assert "Other" in html
+    assert "сводно" in html
 
 
-def test_export_excel_creates_dynamic_sheets_and_rows(tmp_path):
+def test_export_excel_creates_summary_sheets_and_rows(tmp_path):
     settings = config.load_settings(BASE_ENV)
     xlsx_path = tmp_path / "report.xlsx"
     export_excel(xlsx_path, make_data(), settings)
@@ -112,19 +132,24 @@ def test_export_excel_creates_dynamic_sheets_and_rows(tmp_path):
     assert workbook.sheetnames == [
         "Overview",
         "Releases",
-        "OpenSearch-2-Open",
-        "OpenSearch-2-Closed",
-        "OpenSearch-3-Open",
-        "OpenSearch-3-Closed",
-        "OpenSearch-Other-Open",
-        "OpenSearch-Other-Closed",
-        "Dashboards-3-Open",
-        "Dashboards-3-Closed",
+        "OpenSearch-Open",
+        "OpenSearch-Closed",
+        "Dashboards-Open",
+        "Dashboards-Closed",
     ]
-    issue_sheet = workbook["OpenSearch-3-Open"]
-    assert issue_sheet["A1"].value == "ID / CVE"
-    assert issue_sheet["A2"].value == "#1"
-    assert issue_sheet["G2"].value == "<script>alert(1)</script> & bug"
+    issue_sheet = workbook["OpenSearch-Open"]
+    assert issue_sheet["A1"].value == "Major"
+    assert issue_sheet["B1"].value == "ID / CVE"
+    assert issue_sheet["A2"].value == "3"
+    assert issue_sheet["B2"].value == "#1"
+    assert issue_sheet["H2"].value == "<script>alert(1)</script> & bug"
+    assert issue_sheet["A3"].value == "Other"
+    assert issue_sheet["B3"].value == "#2"
+    assert issue_sheet["I2"].hyperlink.target == "https://example.com/?a=1&b=2"
+
+    closed_sheet = workbook["OpenSearch-Closed"]
+    assert closed_sheet["A2"].value == "2"
+    assert closed_sheet["B2"].value == "#3"
 
     releases_sheet = workbook["Releases"]
     assert releases_sheet["A2"].value == "OpenSearch"
@@ -155,7 +180,8 @@ def test_export_excel_handles_empty_releases(tmp_path):
     export_excel(xlsx_path, empty, settings)
     workbook = openpyxl.load_workbook(xlsx_path)
     assert workbook["Releases"]["A2"].value == "—"
-    assert workbook["OpenSearch-3-Open"].max_row == 1
+    assert workbook["OpenSearch-Open"].max_row == 1
+    assert workbook["OpenSearch-Closed"].max_row == 1
 
 
 def test_export_pdf_creates_non_empty_pdf(tmp_path):

@@ -77,6 +77,14 @@ class IssueItem:
 
 
 @dataclass(slots=True)
+class SummaryItem:
+    """Строка сводной таблицы Open/Closed с подписью мажорных линий."""
+
+    major: str
+    item: IssueItem
+
+
+@dataclass(slots=True)
 class SupportStatus:
     """Строка матрицы поддержки версий."""
 
@@ -112,6 +120,8 @@ class ProductReport:
     majors: list[MajorReport] = field(default_factory=list)
     unassigned_open: list[IssueItem] = field(default_factory=list)
     unassigned_closed: list[IssueItem] = field(default_factory=list)
+    summary_open: list[SummaryItem] = field(default_factory=list)
+    summary_closed: list[SummaryItem] = field(default_factory=list)
 
     @property
     def releases(self) -> list[Release]:

@@ -81,14 +81,16 @@
     <p>Автоматический отчет (GitHub API) | Self-Hosted (Upstream) | {{ period }}</p>
   </div>
 
-  {% macro issue_table(title, items, empty_text) %}
+  {% macro issue_table(title, entries, empty_text) %}
   <h2>{{ title }}</h2>
-  {% if items %}
+  {% if entries %}
   <table>
-    <thead><tr><th style="width: 14%;">ID</th><th style="width: 16%;">Тип</th><th style="width: 13%;">Риск</th><th style="width: 57%;">Описание и ссылка</th></tr></thead>
+    <thead><tr><th style="width: 8%;">Major</th><th style="width: 13%;">ID</th><th style="width: 13%;">Тип</th><th style="width: 10%;">Риск</th><th style="width: 56%;">Описание и ссылка</th></tr></thead>
     <tbody>
-      {% for i in items %}
+      {% for entry in entries %}
+      {% set i = entry.item %}
       <tr>
+        <td><strong>{{ entry.major }}</strong></td>
         <td><strong>{{ i.id }}</strong><br>{{ i.date }}</td>
         <td>{{ i.type }}</td>
         <td><span class="badge {% if 'High' in i.severity or 'Critical' in i.severity %}badge-high{% elif 'Low' in i.severity %}badge-low{% else %}badge-medium{% endif %}">{{ i.severity }}</span></td>
@@ -196,17 +198,11 @@
           {% endfor %}
         </tbody>
       </table>
-      {% set ns.section = ns.section + 1 %}
-      {{ issue_table(ns.section ~ ". " ~ p.title ~ " " ~ m.major ~ ".x — открытые баги и CVE", m.open_items, "Открытых записей за период не найдено.") }}
-      {% set ns.section = ns.section + 1 %}
-      {{ issue_table(ns.section ~ ". " ~ p.title ~ " " ~ m.major ~ ".x — закрытые исправления", m.closed_items, "Закрытых записей за период не найдено.") }}
     {% endfor %}
-    {% if p.has_unassigned %}
-      {% set ns.section = ns.section + 1 %}
-      {{ issue_table(ns.section ~ ". " ~ p.title ~ " Other — открытые записи", p.unassigned_open, "Открытых записей за период не найдено.") }}
-      {% set ns.section = ns.section + 1 %}
-      {{ issue_table(ns.section ~ ". " ~ p.title ~ " Other — закрытые записи", p.unassigned_closed, "Закрытых записей за период не найдено.") }}
-    {% endif %}
+    {% set ns.section = ns.section + 1 %}
+    {{ issue_table(ns.section ~ ". " ~ p.title ~ " — открытые баги и CVE (сводно)", p.summary_open, "Открытых записей за период не найдено.") }}
+    {% set ns.section = ns.section + 1 %}
+    {{ issue_table(ns.section ~ ". " ~ p.title ~ " — закрытые исправления (сводно)", p.summary_closed, "Закрытых записей за период не найдено.") }}
   {% endfor %}
 
 </body>

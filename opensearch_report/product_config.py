@@ -272,17 +272,10 @@ def validate_products(products: tuple[ProductConfig, ...]) -> None:
             if not line.support_note:
                 errors.append(f"{major_label}: support_note не может быть пустым")
 
-            if product.sheet_prefix:
-                for suffix in (
-                    f"{product.sheet_prefix}-{line.major}-Open",
-                    f"{product.sheet_prefix}-{line.major}-Closed",
-                ):
-                    _validate_sheet_title(suffix, prefix, seen_sheet_titles, errors)
-
         if product.sheet_prefix:
             for state in ("Open", "Closed"):
                 _validate_sheet_title(
-                    f"{product.sheet_prefix}-Other-{state}",
+                    f"{product.sheet_prefix}-{state}",
                     prefix,
                     seen_sheet_titles,
                     errors,

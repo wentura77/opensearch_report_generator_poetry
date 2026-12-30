@@ -8,7 +8,7 @@ import weasyprint
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from config import Settings
-from opensearch_report.models import IssueItem, Release, ReportData, SupportStatus
+from opensearch_report.models import IssueItem, Release, ReportData, SummaryItem, SupportStatus
 from opensearch_report.report_service import resolve_max_severity
 
 
@@ -41,6 +41,8 @@ class _ProductView:
     unassigned_closed: list[IssueItem]
     unassigned_max_severity: str
     unassigned_max_badge: str
+    summary_open: list[SummaryItem]
+    summary_closed: list[SummaryItem]
 
     @property
     def has_unassigned(self) -> bool:
@@ -76,6 +78,8 @@ def _build_views(data: ReportData) -> list[_ProductView]:
                 unassigned_closed=product.unassigned_closed,
                 unassigned_max_severity=unassigned_severity,
                 unassigned_max_badge=unassigned_badge,
+                summary_open=product.summary_open,
+                summary_closed=product.summary_closed,
             )
         )
     return views
