@@ -11,8 +11,8 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from config import Settings
-from opensearch_report.models import IssueItem, ReportData, SummaryItem, SupportStatus
-from opensearch_report.report_service import resolve_max_severity
+from report_generator.models import IssueItem, ReportData, SummaryItem, SupportStatus
+from report_generator.report_service import resolve_max_severity
 
 
 class _Styles:

@@ -1,6 +1,6 @@
 import time
 
-from opensearch_report.translator import TranslationBackend, Translator
+from report_generator.translator import TranslationBackend, Translator
 
 
 class FakeTranslatorBackend:

@@ -1,4 +1,4 @@
-from opensearch_report.line_detection import (
+from report_generator.line_detection import (
     advisory_is_closed,
     advisory_line_states,
     affected_lines_for_range,
@@ -7,7 +7,7 @@ from opensearch_report.line_detection import (
     range_intersects_line,
     version_in_line,
 )
-from opensearch_report.models import RawVulnerability
+from report_generator.models import RawVulnerability
 
 
 def test_version_in_line_supports_major_and_minor_lines() -> None:

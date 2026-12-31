@@ -5,7 +5,7 @@ from collections.abc import Sequence
 
 from packaging.version import InvalidVersion, Version
 
-from opensearch_report.models import RawVulnerability
+from report_generator.models import RawVulnerability
 
 MILESTONE_VERSION_PATTERN = re.compile(r"(?<![\d.])[vV]?(\d+)\.(\d+|[xX])(?:\.(\d+|[xX]))?")
 LABEL_VERSION_PATTERN = re.compile(

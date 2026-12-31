@@ -1,25 +1,28 @@
-"""Загрузка и валидация products.yaml: продукты, репозитории и линии версий."""
+"""Загрузка и валидация описаний продуктов и их линий версий.
 
-import os
+Основной формат — каталог ``products.d/**/*.yaml``, где один YAML-файл
+описывает один продукт. Также можно указать отдельный YAML-файл продукта.
+"""
+
 import re
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 
 from config import Settings
-from opensearch_report.errors import ConfigError
+from report_generator.errors import ConfigError
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PRODUCT_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+GROUP_KEY_PATTERN = PRODUCT_KEY_PATTERN
 REPO_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 VERSION_PATTERN = re.compile(r"^\d+(?:\.\d+)+$")
 LINE_PATTERN = re.compile(r"^\d+(?:\.\d+)?$")
 INVALID_SHEET_CHARS = re.compile(r"[\[\]:*?/\\]")
+YAML_SUFFIXES = {".yaml", ".yml"}
 MAX_SHEET_TITLE_LENGTH = 31
 DEFAULT_SUPPORT_NOTE = "Получает все актуальные патчи."
-DEFAULT_IN_USE_VERSIONS = ("2.15", "2.19", "3.0", "3.3", "3.10")
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +53,8 @@ class ProductConfig:
         release_repos: Репозитории для сбора данных.
         tracking_repo: Репозиторий для отслеживания последних версий.
         lines: Конфигурации мажорных и минорных линий версий.
+        group: Необязательная группа продуктов для отчётов и фильтрации.
+        owner: Необязательный владелец продукта.
     """
 
     key: str
@@ -58,6 +63,8 @@ class ProductConfig:
     release_repos: tuple[str, ...]
     tracking_repo: str
     lines: tuple[VersionLineConfig, ...]
+    group: str = ""
+    owner: str = ""
 
     def line_map(self) -> dict[str, VersionLineConfig]:
         """Возвращает отображение идентификатора линии в её конфигурацию.
@@ -66,40 +73,6 @@ class ProductConfig:
             Словарь ``line -> VersionLineConfig``.
         """
         return {line.line: line for line in self.lines}
-
-
-def _split_list(value: str) -> tuple[str, ...]:
-    """Разбирает строку со списком значений через запятую.
-
-    Args:
-        value: Строка списка, например ``a, b, c``.
-
-    Returns:
-        Кортеж непустых обрезанных значений.
-    """
-    return tuple(item.strip() for item in value.split(",") if item.strip())
-
-
-def _parse_pairs(value: str) -> dict[str, str]:
-    """Разбирает строку пар ``ключ:значение`` или ``ключ=значение``.
-
-    Args:
-        value: Строка пар через запятую.
-
-    Returns:
-        Словарь разобранных пар.
-    """
-    result: dict[str, str] = {}
-    for item in value.split(","):
-        item = item.strip()
-        if not item:
-            continue
-        key, sep, val = item.partition(":")
-        if not sep:
-            key, sep, val = item.partition("=")
-        if sep and key.strip() and val.strip():
-            result[key.strip()] = val.strip()
-    return result
 
 
 def _load_yaml(path: Path) -> object:
@@ -135,6 +108,25 @@ def _as_str(value: object, label: str, errors: list[str]) -> str:
     Returns:
         Обрезанная строка или пустая строка при ошибке.
     """
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    errors.append(f"{label}: ожидается непустая строка")
+    return ""
+
+
+def _optional_str(value: object, label: str, errors: list[str]) -> str:
+    """Проверяет необязательную строку: отсутствие допустимо, пустое значение нет.
+
+    Args:
+        value: Проверяемое значение из YAML.
+        label: Путь поля для сообщения об ошибке.
+        errors: Список ошибок валидации для пополнения.
+
+    Returns:
+        Обрезанная строка или пустая строка, если поле не задано.
+    """
+    if value is None:
+        return ""
     if isinstance(value, str) and value.strip():
         return value.strip()
     errors.append(f"{label}: ожидается непустая строка")
@@ -193,27 +185,31 @@ def _parse_line(
     )
 
 
-def _parse_product(index: int, raw_product: object, errors: list[str]) -> ProductConfig | None:
+def _parse_product(
+    raw_product: object,
+    source_label: str,
+    errors: list[str],
+) -> ProductConfig | None:
     """Разбирает и валидирует конфигурацию одного продукта.
 
     Args:
-        index: Индекс продукта в списке YAML.
         raw_product: Сырое значение продукта из YAML.
+        source_label: Путь элемента в YAML для сообщений об ошибках.
         errors: Список ошибок валидации для пополнения.
 
     Returns:
         Конфигурация продукта или ``None``, если элемент не является объектом.
     """
     if not isinstance(raw_product, dict):
-        errors.append(f"products[{index}]: ожидается объект")
+        errors.append(f"{source_label}: ожидается объект")
         return None
 
-    key = _as_str(raw_product.get("key"), f"products[{index}].key", errors)
-    label = key or f"#{index}"
-    title = _as_str(raw_product.get("title"), f"products[{label}].title", errors)
+    key = _as_str(raw_product.get("key"), f"{source_label}.key", errors)
+    label = f"{source_label}[{key}]" if key else source_label
+    title = _as_str(raw_product.get("title"), f"{label}.title", errors)
     raw_prefix = raw_product.get("sheet_prefix")
     sheet_prefix = (
-        _as_str(raw_prefix, f"products[{label}].sheet_prefix", errors)
+        _as_str(raw_prefix, f"{label}.sheet_prefix", errors)
         if raw_prefix is not None
         else (title or key)
     )
@@ -222,27 +218,28 @@ def _parse_product(index: int, raw_product: object, errors: list[str]) -> Produc
     release_repos: tuple[str, ...] = ()
     if isinstance(raw_repos, list) and raw_repos:
         if any(not isinstance(repo, str) or not repo.strip() for repo in raw_repos):
-            errors.append(f"products[{label}].release_repos: все репозитории должны быть строками")
+            errors.append(f"{label}.release_repos: все репозитории должны быть строками")
         else:
             release_repos = tuple(repo.strip() for repo in raw_repos)
     else:
-        errors.append(f"products[{label}].release_repos: ожидается непустой список строк")
+        errors.append(f"{label}.release_repos: ожидается непустой список строк")
 
     tracking_repo = _as_str(
         raw_product.get("tracking_repo"),
-        f"products[{label}].tracking_repo",
+        f"{label}.tracking_repo",
         errors,
     )
 
     raw_lines = raw_product.get("lines")
-    if raw_lines is None:
-        raw_lines = raw_product.get("majors")
     lines: list[VersionLineConfig] = []
     if isinstance(raw_lines, dict) and raw_lines:
         for line_key, raw_line in raw_lines.items():
             lines.append(_parse_line(line_key, raw_line, label, errors))
     else:
-        errors.append(f"products[{label}].lines: ожидается непустой объект линий версий")
+        errors.append(f"{label}.lines: ожидается непустой объект линий версий")
+
+    group = _optional_str(raw_product.get("group"), f"{label}.group", errors)
+    owner = _optional_str(raw_product.get("owner"), f"{label}.owner", errors)
 
     return ProductConfig(
         key=key,
@@ -251,36 +248,53 @@ def _parse_product(index: int, raw_product: object, errors: list[str]) -> Produc
         release_repos=release_repos,
         tracking_repo=tracking_repo,
         lines=tuple(lines),
+        group=group,
+        owner=owner,
     )
 
 
-def parse_products_data(data: object) -> tuple[ProductConfig, ...]:
-    """Разбирает загруженную YAML-структуру в список конфигураций продуктов.
+def _parse_product_document(data: object, source: str) -> ProductConfig:
+    """Разбирает файл, содержащий ровно один продукт.
 
     Args:
-        data: Разобранное содержимое ``products.yaml``.
+        data: Разобранное содержимое YAML-файла продукта.
+        source: Подпись файла для сообщений об ошибках.
 
     Returns:
-        Кортеж конфигураций продуктов.
+        Конфигурация продукта.
 
     Raises:
-        ConfigError: Если структура верхнего уровня или поля некорректны.
+        ConfigError: Если документ содержит старую обёртку ``products``
+            или поля продукта некорректны.
     """
+    if isinstance(data, dict) and "products" in data:
+        raise ConfigError(
+            f"{source}: формат со списком products не поддерживается; "
+            "один файл должен описывать один продукт"
+        )
     errors: list[str] = []
-    if not isinstance(data, dict):
-        raise ConfigError("products.yaml: ожидается объект верхнего уровня с ключом products")
-    raw_products = data.get("products")
-    if not isinstance(raw_products, list) or not raw_products:
-        raise ConfigError("products.yaml: список products должен быть непустым")
-
-    products: list[ProductConfig] = []
-    for index, raw_product in enumerate(raw_products):
-        product = _parse_product(index, raw_product, errors)
-        if product is not None:
-            products.append(product)
+    product = _parse_product(data, source, errors)
     if errors:
         raise ConfigError("; ".join(errors))
-    return tuple(products)
+    if product is None:
+        raise ConfigError(f"{source}: не удалось разобрать продукт")
+    return product
+
+
+def parse_product_document(data: object, source: str = "product") -> ProductConfig:
+    """Публично разбирает одиночный документ продукта.
+
+    Args:
+        data: Разобранное содержимое YAML-файла.
+        source: Подпись источника для сообщений об ошибках.
+
+    Returns:
+        Конфигурация продукта.
+
+    Raises:
+        ConfigError: Если документ некорректен.
+    """
+    return _parse_product_document(data, source)
 
 
 def _line_parts(line: str) -> tuple[str, ...]:
@@ -359,6 +373,11 @@ def validate_products(products: tuple[ProductConfig, ...]) -> None:
 
         if not product.title:
             errors.append(f"{prefix}: не задан title")
+
+        if product.group and not GROUP_KEY_PATTERN.match(product.group):
+            errors.append(
+                f"{prefix}: group должен соответствовать ^[a-z0-9][a-z0-9_-]*$"
+            )
 
         if not product.sheet_prefix:
             errors.append(f"{prefix}: не задан sheet_prefix")
@@ -477,108 +496,69 @@ def _validate_sheet_title(
     seen_titles.add(lowered)
 
 
-def _legacy_products(source: Mapping[str, str]) -> tuple[ProductConfig, ...] | None:
-    """Строит конфигурацию продуктов из устаревших переменных окружения.
+def load_products_directory(directory: Path) -> tuple[ProductConfig, ...]:
+    """Загружает каталог продуктов, где один YAML-файл описывает один продукт.
+
+    Поддерживается вложенность каталогов; файлы обходятся в лексикографическом
+    порядке относительных путей для предсказуемого порядка продуктов.
 
     Args:
-        source: Отображение переменных окружения.
+        directory: Каталог с YAML-файлами продуктов.
 
     Returns:
-        Кортеж конфигураций продуктов или ``None``, если ``RELEASE_REPOS`` не задан.
+        Кортеж невалидированных конфигураций продуктов.
+
+    Raises:
+        ConfigError: Если каталог не содержит YAML-файлов или файл некорректен.
     """
-    release_repos = _split_list(source.get("RELEASE_REPOS", ""))
-    if not release_repos:
-        return None
-    dashboards_repos = _split_list(source.get("DASHBOARDS_REPOS", ""))
-    tracking_repo = source.get("VERSION_TRACKING_REPO", "").strip()
-    initial = _parse_pairs(source.get("INITIAL_BRANCH_VERSIONS", "")) or {
-        "2": "2.19.9",
-        "3": "3.10.1",
-    }
-    in_use = _split_list(source.get("IN_USE_VERSIONS", "")) or DEFAULT_IN_USE_VERSIONS
-
-    lines: list[VersionLineConfig] = []
-    major_keys = sorted(
-        {*initial.keys(), *(version.split(".")[0] for version in in_use)},
-        key=lambda value: int(value) if value.isdigit() else value,
+    files = sorted(
+        (
+            path
+            for path in directory.rglob("*")
+            if path.is_file()
+            and path.suffix.lower() in YAML_SUFFIXES
+            and not path.name.startswith(".")
+        ),
+        key=lambda path: path.relative_to(directory).as_posix(),
     )
-    for major in major_keys:
-        initial_latest = initial.get(major, f"{major}.0.0")
-        used = tuple(version for version in in_use if version.split(".")[0] == major)
-        if not used:
-            initial_minor = ".".join(initial_latest.split(".")[:2])
-            used = (initial_minor,)
-        note = (
-            "Поддержка продлится до выхода OpenSearch 4.0."
-            if major == "2"
-            else DEFAULT_SUPPORT_NOTE
-        )
-        lines.append(
-            VersionLineConfig(
-                line=major,
-                initial_latest=initial_latest,
-                used_versions=used,
-                support_note=note,
-            )
-        )
+    if not files:
+        raise ConfigError(f"Каталог продуктов {directory} не содержит YAML-файлов")
 
-    core_repos = [repo for repo in release_repos if repo not in dashboards_repos] or list(release_repos)
-    core_tracking = tracking_repo if tracking_repo in core_repos else core_repos[0]
-    products = [
-        ProductConfig(
-            key="opensearch",
-            title="OpenSearch",
-            sheet_prefix="OpenSearch",
-            release_repos=tuple(core_repos),
-            tracking_repo=core_tracking,
-            lines=tuple(lines),
-        )
-    ]
-    if dashboards_repos:
+    products: list[ProductConfig] = []
+    for path in files:
+        relative = path.relative_to(directory).as_posix()
+        source = f"файл {relative}"
         products.append(
-            ProductConfig(
-                key="dashboards",
-                title="OpenSearch Dashboards",
-                sheet_prefix="Dashboards",
-                release_repos=dashboards_repos,
-                tracking_repo=dashboards_repos[0],
-                lines=tuple(lines),
-            )
+            _parse_product_document(_load_yaml(path), source)
         )
     return tuple(products)
 
 
-def load_products(
-    settings: Settings,
-    env: Mapping[str, str] | None = None,
-) -> tuple[ProductConfig, ...]:
-    """Загружает продукты из файла ``PRODUCTS_FILE`` или legacy-окружения.
+def load_products(settings: Settings) -> tuple[ProductConfig, ...]:
+    """Загружает продукты из каталога или одиночного YAML-файла.
 
     Args:
-        settings: Глобальные настройки с путём к файлу продуктов.
-        env: Отображение переменных окружения; по умолчанию ``os.environ``.
+        settings: Глобальные настройки с путём к файлу или каталогу продуктов.
 
     Returns:
         Кортеж валидированных конфигураций продуктов.
 
     Raises:
-        ConfigError: Если файл не найден и legacy-настройки отсутствуют,
-            либо конфигурация не прошла валидацию.
+        ConfigError: Если путь не найден или конфигурация не прошла валидацию.
     """
-    source = os.environ if env is None else env
     path = Path(settings.products_file)
     if not path.is_absolute():
         path = PROJECT_ROOT / path
 
-    if path.exists():
-        products = parse_products_data(_load_yaml(path))
+    if path.is_dir():
+        products = load_products_directory(path)
+    elif path.is_file():
+        products = (parse_product_document(_load_yaml(path), path.name),)
     else:
-        legacy = _legacy_products(source)
-        if legacy is None:
-            raise ConfigError(
-                f"Не найден файл продуктов {path}. Создайте products.yaml (см. пример в репозитории)."
-            )
-        products = legacy
+        raise ConfigError(
+            f"Не найден путь к продуктам {path}. Укажите каталог products.d "
+            "или YAML-файл продукта."
+        )
 
     validate_products(products)
     return products

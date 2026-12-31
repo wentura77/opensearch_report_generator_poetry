@@ -1,4 +1,4 @@
-"""Бизнес-логика сбора и подготовки данных многопродуктового отчёта OpenSearch."""
+"""Бизнес-логика сбора и подготовки данных многопродуктового отчёта."""
 
 import logging
 from collections.abc import Mapping, Sequence
@@ -8,14 +8,14 @@ from datetime import datetime, timezone
 from typing import Protocol
 
 from config import Settings
-from opensearch_report.errors import GitHubApiError
-from opensearch_report.line_detection import (
+from report_generator.errors import GitHubApiError
+from report_generator.line_detection import (
     advisory_is_closed,
     advisory_line_states,
     extract_issue_lines,
     line_of_version,
 )
-from opensearch_report.models import (
+from report_generator.models import (
     IssueItem,
     LineReport,
     ProductReport,
@@ -28,7 +28,7 @@ from opensearch_report.models import (
     SummaryItem,
     SupportStatus,
 )
-from opensearch_report.product_config import DEFAULT_SUPPORT_NOTE, ProductConfig
+from report_generator.product_config import DEFAULT_SUPPORT_NOTE, ProductConfig
 
 logger = logging.getLogger(__name__)
 

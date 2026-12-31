@@ -11,8 +11,8 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from opensearch_report.errors import GitHubApiError
-from opensearch_report.models import RawAdvisory, RawIssue, RawRelease, RawVulnerability
+from report_generator.errors import GitHubApiError
+from report_generator.models import RawAdvisory, RawIssue, RawRelease, RawVulnerability
 
 logger = logging.getLogger(__name__)
 

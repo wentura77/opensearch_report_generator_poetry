@@ -3,8 +3,8 @@ from pathlib import Path
 import openpyxl
 
 import config
-from opensearch_report.excel_exporter import export_excel
-from opensearch_report.models import (
+from report_generator.excel_exporter import export_excel
+from report_generator.models import (
     IssueItem,
     LineReport,
     ProductReport,
@@ -13,10 +13,10 @@ from opensearch_report.models import (
     SummaryItem,
     SupportStatus,
 )
-from opensearch_report.pdf_exporter import export_pdf, render_report_html
+from report_generator.pdf_exporter import export_pdf, render_report_html
 
 BASE_ENV = {
-    "PRODUCTS_FILE": "products.yaml",
+    "PRODUCTS_FILE": "products.d",
 }
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 

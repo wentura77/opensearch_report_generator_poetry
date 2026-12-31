@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 import pytest
 
 import config
-from opensearch_report.errors import GitHubApiError
-from opensearch_report.models import (
+from report_generator.errors import GitHubApiError
+from report_generator.models import (
     IssueItem,
     LineReport,
     ProductReport,
@@ -15,8 +15,8 @@ from opensearch_report.models import (
     RawVulnerability,
     Release,
 )
-from opensearch_report.product_config import ProductConfig, VersionLineConfig
-from opensearch_report.report_service import (
+from report_generator.product_config import ProductConfig, VersionLineConfig
+from report_generator.report_service import (
     ReportService,
     build_summary_items,
     build_support_matrix,
@@ -31,13 +31,13 @@ from opensearch_report.report_service import (
     resolve_max_severity,
     sanitize_url,
 )
-from opensearch_report.translator import Translator
+from report_generator.translator import Translator
 
 BASE_ENV = {
     "START_DATE": "2026-12-01T00:00:00Z",
     "END_DATE": "2026-12-31T23:59:59Z",
     "MAX_ISSUES_PER_TAB": "10",
-    "PRODUCTS_FILE": "products.yaml",
+    "PRODUCTS_FILE": "products.d",
 }
 
 

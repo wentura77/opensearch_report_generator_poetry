@@ -1,7 +1,7 @@
 [tool.poetry]
-name = "opensearch-report-generator"
-version = "0.3.0"
-description = "Автоматический генератор отчетов безопасности и релизов продуктов на базе OpenSearch с экспортом в Excel и PDF"
+name = "product-report-generator"
+version = "0.4.0"
+description = "Универсальный генератор отчетов безопасности и релизов продуктов с экспортом в Excel и PDF"
 authors = ["DevSecOps Team <devops@example.com>"]
 readme = "README.md"
 package-mode = false
@@ -38,7 +38,7 @@ line-length = 120
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "--cov=opensearch_report --cov=config --cov-report=term-missing --cov-fail-under=80"
+addopts = "--cov=report_generator --cov=config --cov-report=term-missing --cov-fail-under=80"
 
 [tool.interrogate]
 exclude = ["tests", ".venv"]
@@ -49,5 +49,5 @@ verbose = 1
 strict = true
 python_version = "3.10"
 mypy_path = "typings"
-files = ["config.py", "generate_report.py", "opensearch_report", "tests"]
+files = ["config.py", "generate_report.py", "report_generator", "tests"]
 exclude = ["\\.venv"]

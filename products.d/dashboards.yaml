@@ -1,0 +1,17 @@
+key: dashboards
+title: OpenSearch Dashboards
+group: search
+owner: search-team
+sheet_prefix: Dashboards
+release_repos:
+  - opensearch-project/OpenSearch-Dashboards
+tracking_repo: opensearch-project/OpenSearch-Dashboards
+lines:
+  "2":
+    initial_latest: "2.19.9"
+    used_versions: ["2.15", "2.19"]
+    support_note: "Поддержка продлится до выхода OpenSearch 4.0."
+  "3":
+    initial_latest: "3.10.1"
+    used_versions: ["3.0", "3.3", "3.10"]
+    support_note: "Получает все актуальные патчи."

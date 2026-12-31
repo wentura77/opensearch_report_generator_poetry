@@ -6,8 +6,8 @@ from typing import cast
 import pytest
 import requests
 
-from opensearch_report.errors import GitHubApiError
-from opensearch_report.github_client import GitHubClient
+from report_generator.errors import GitHubApiError
+from report_generator.github_client import GitHubClient
 
 Params = dict[str, str | int]
 
@@ -272,7 +272,7 @@ def test_rate_limit_by_reset_header_without_retry_after(
         FakeResponse(payload=[{"tag_name": "3.0.0"}]),
     ]
     sleeps: list[float] = []
-    monkeypatch.setattr("opensearch_report.github_client.time.time", lambda: 1000.0)
+    monkeypatch.setattr("report_generator.github_client.time.time", lambda: 1000.0)
     client, _ = make_client(lambda url, params: responses.pop(0), sleep_func=sleeps.append)
     releases = client.list_releases("owner/repo")
     assert len(releases) == 1

@@ -4,11 +4,13 @@ from typing import TypedDict
 import pytest
 
 import config
-from opensearch_report.errors import ConfigError
-from opensearch_report.product_config import (
+from report_generator.errors import ConfigError
+from report_generator.product_config import (
     ProductConfig,
+    VersionLineConfig,
     load_products,
-    parse_products_data,
+    load_products_directory,
+    parse_product_document,
     validate_products,
 )
 
@@ -16,7 +18,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 class LineRaw(TypedDict, total=False):
-    """Сырое описание линии версий в тестовом products.yaml."""
+    """Сырое описание линии версий в тестовом продукте."""
 
     initial_latest: str
     used_versions: list[str]
@@ -24,33 +26,28 @@ class LineRaw(TypedDict, total=False):
 
 
 class ProductRaw(TypedDict, total=False):
-    """Сырое описание продукта в тестовом products.yaml."""
+    """Сырое описание продукта в тестовом YAML-файле."""
 
     key: str
     title: str
+    group: str
+    owner: str
     sheet_prefix: str
     release_repos: list[str]
     tracking_repo: str
     lines: dict[str, LineRaw]
-    majors: dict[str, LineRaw]
-
-
-class ProductsRaw(TypedDict):
-    """Верхнеуровневая структура тестового products.yaml."""
-
-    products: list[ProductRaw]
 
 
 def make_product_raw(
     *,
-    key: str = "opensearch",
-    title: str = "OpenSearch",
-    sheet_prefix: str = "OpenSearch",
+    key: str = "alpha",
+    title: str = "Alpha",
+    sheet_prefix: str = "Alpha",
     release_repos: list[str] | None = None,
-    tracking_repo: str = "opensearch-project/OpenSearch",
+    tracking_repo: str = "owner/alpha",
     lines: dict[str, LineRaw] | None = None,
-) -> ProductsRaw:
-    """Создаёт сырую структуру products.yaml для тестов валидации.
+) -> ProductRaw:
+    """Создаёт сырую структуру продукта для тестов разбора и валидации.
 
     Args:
         key: Ключ продукта.
@@ -61,78 +58,57 @@ def make_product_raw(
         lines: Словарь линий версий.
 
     Returns:
-        Структура с единственным продуктом.
+        Структура одного продукта.
     """
-    product: ProductRaw = {
+    return {
         "key": key,
         "title": title,
         "sheet_prefix": sheet_prefix,
         "release_repos": (
-            release_repos
-            if release_repos is not None
-            else ["opensearch-project/OpenSearch"]
+            release_repos if release_repos is not None else ["owner/alpha"]
         ),
         "tracking_repo": tracking_repo,
         "lines": (
             lines
             if lines is not None
             else {
-                "2": {
-                    "initial_latest": "2.19.9",
-                    "used_versions": ["2.15", "2.19"],
+                "1": {
+                    "initial_latest": "1.2.3",
+                    "used_versions": ["1.1", "1.2"],
                 },
-                "3": {
-                    "initial_latest": "3.10.1",
-                    "used_versions": ["3.0", "3.10"],
+                "2": {
+                    "initial_latest": "2.1.0",
+                    "used_versions": ["2.1"],
                     "support_note": "Получает патчи.",
                 },
             }
         ),
     }
-    return {"products": [product]}
 
 
-def test_load_products_reads_repo_products_yaml() -> None:
-    """Проверяет чтение реального products.yaml из репозитория."""
-    settings = config.load_settings({"PRODUCTS_FILE": "products.yaml"})
-    products = load_products(settings, env={})
-    assert [product.key for product in products] == ["opensearch", "dashboards"]
-    assert products[0].sheet_prefix == "OpenSearch"
-    assert [line.line for line in products[0].lines] == ["2", "3"]
-    assert products[0].line_map()["2"].initial_latest == "2.19.9"
-    assert "4.0" in products[0].line_map()["2"].support_note
-    assert products[1].line_map()["3"].used_versions == ("3.0", "3.3", "3.10")
+def test_load_products_reads_repo_catalog_products_d() -> None:
+    """Проверяет рекурсивную загрузку и валидацию реального каталога products.d."""
+    settings = config.load_settings({})
+    products = load_products(settings)
+    by_key = {product.key: product for product in products}
+    assert settings.products_file == "products.d"
+    assert set(by_key) == {"opensearch", "dashboards", "etcd"}
+    assert by_key["opensearch"].group == "search"
+    assert by_key["dashboards"].owner == "search-team"
+    assert by_key["etcd"].group == "infrastructure"
+    assert by_key["etcd"].owner == "platform-team"
+    assert [line.line for line in by_key["etcd"].lines] == ["3.5", "3.6"]
+    assert by_key["etcd"].line_map()["3.6"].initial_latest == "3.6.18"
 
 
-def test_load_products_reads_etcd_minor_lines_config() -> None:
-    """Проверяет загрузку отдельной конфигурации ETCD с линиями 3.5 и 3.6."""
-    settings = config.load_settings({"PRODUCTS_FILE": "products.etcd.yaml"})
-    products = load_products(settings, env={})
-    assert [product.key for product in products] == ["etcd"]
-    assert [line.line for line in products[0].lines] == ["3.5", "3.6"]
-    assert products[0].line_map()["3.5"].initial_latest == "3.5.37"
-
-
-def test_parse_products_data_supports_missing_sheet_prefix_and_support_note() -> None:
-    """Проверяет значения по умолчанию для sheet_prefix и support_note."""
-    raw = make_product_raw()
-    raw["products"][0].pop("sheet_prefix", None)
-    raw["products"][0]["lines"]["2"].pop("support_note", None)
-    products = parse_products_data(raw)
-    validate_products(products)
-    assert products[0].sheet_prefix == "OpenSearch"
-    assert products[0].lines[0].support_note
-
-
-def test_parse_products_data_supports_minor_lines() -> None:
-    """Проверяет конфигурацию минорных линий 3.5 и 3.6."""
-    raw = make_product_raw(
-        key="etcd",
-        title="ETCD",
-        sheet_prefix="ETCD",
-        release_repos=["etcd-io/etcd"],
-        tracking_repo="etcd-io/etcd",
-        lines={
+def test_parse_product_document_supports_defaults_and_minor_lines() -> None:
+    """Проверяет значения по умолчанию и конфигурацию минорных линий."""
+    raw: ProductRaw = {
+        "key": "beta",
+        "title": "Beta",
+        "release_repos": ["owner/beta"],
+        "tracking_repo": "owner/beta",
+        "lines": {
             "3.5": {
                 "initial_latest": "3.5.37",
                 "used_versions": ["3.5"],
@@ -143,97 +119,199 @@ def test_parse_products_data_supports_minor_lines() -> None:
                 "support_note": "Актуальная ветка.",
             },
         },
-    )
-    products = parse_products_data(raw)
-    validate_products(products)
-    assert products[0].key == "etcd"
-    assert [line.line for line in products[0].lines] == ["3.5", "3.6"]
-    assert products[0].line_map()["3.6"].initial_latest == "3.6.18"
-
-
-def test_parse_products_data_accepts_legacy_majors_key() -> None:
-    """Проверяет обратную совместимость ключа majors в YAML."""
-    raw: ProductsRaw = {
-        "products": [
-            {
-                "key": "legacy",
-                "title": "Legacy",
-                "sheet_prefix": "Legacy",
-                "release_repos": ["owner/repo"],
-                "tracking_repo": "owner/repo",
-                "majors": {
-                    "1": {
-                        "initial_latest": "1.2.3",
-                        "used_versions": ["1.1", "1.2"],
-                    }
-                },
-            }
-        ]
     }
-    products = parse_products_data(raw)
-    validate_products(products)
-    assert products[0].lines[0].line == "1"
+    product = parse_product_document(raw)
+    validate_products((product,))
+    assert product.sheet_prefix == "Beta"
+    assert product.group == ""
+    assert product.owner == ""
+    assert product.lines[0].support_note
+    assert product.lines[1].support_note == "Актуальная ветка."
+    assert [line.line for line in product.lines] == ["3.5", "3.6"]
 
 
-def test_load_products_from_explicit_yaml_file(tmp_path: Path) -> None:
-    """Проверяет загрузку продуктов из произвольного YAML-файла."""
-    products_file = tmp_path / "custom_products.yaml"
-    products_file.write_text(
+def test_parse_product_document_supports_optional_group_and_owner() -> None:
+    """Проверяет разбор необязательных полей group и owner."""
+    raw = make_product_raw()
+    raw["group"] = " core "
+    raw["owner"] = " team-a "
+    product = parse_product_document(raw)
+    assert product.group == "core"
+    assert product.owner == "team-a"
+
+
+def test_parse_product_document_rejects_legacy_products_wrapper() -> None:
+    """Проверяет отказ от прежнего списка products в одном файле."""
+    raw = {"products": [make_product_raw()]}
+    with pytest.raises(ConfigError, match="не поддерживается"):
+        parse_product_document(raw)
+
+
+def test_parse_product_document_rejects_non_object_and_invalid_fields() -> None:
+    """Проверяет ошибки структуры и обязательных полей продукта."""
+    with pytest.raises(ConfigError, match="ожидается объект"):
+        parse_product_document([])
+
+    with pytest.raises(ConfigError) as exc_info:
+        parse_product_document(
+            {
+                "key": " ",
+                "title": "",
+                "sheet_prefix": "Bad/Name",
+                "release_repos": [" "],
+                "tracking_repo": "",
+                "lines": {"1": {"initial_latest": "", "used_versions": []}},
+            }
+        )
+    message = str(exc_info.value)
+    assert "key: ожидается непустая строка" in message
+    assert "title: ожидается непустая строка" in message
+    assert "release_repos: все репозитории должны быть строками" in message
+    assert "initial_latest: ожидается непустая строка" in message
+    assert "used_versions: ожидается непустой список строк" in message
+
+
+def test_parse_product_document_collects_line_errors() -> None:
+    """Проверяет ошибки строковых и объектных линий версий."""
+    raw: dict[str, object] = {
+        "key": "gamma",
+        "title": "Gamma",
+        "release_repos": ["owner/gamma"],
+        "tracking_repo": "owner/gamma",
+        "lines": {
+            "1": "bad",
+            "2": {
+                "initial_latest": "2.1.0",
+                "used_versions": ["ok", " "],
+                "support_note": " ",
+            },
+        },
+    }
+    with pytest.raises(ConfigError) as exc_info:
+        parse_product_document(raw)
+    message = str(exc_info.value)
+    assert "lines[1]: ожидается объект" in message
+    assert "used_versions: все версии должны быть строками" in message
+    assert "support_note: ожидается непустая строка" in message
+
+
+def test_parse_product_document_rejects_invalid_release_repos() -> None:
+    """Проверяет ошибки несписочного и пустого release_repos."""
+    raw = make_product_raw()
+    raw["release_repos"] = []
+    with pytest.raises(ConfigError, match="ожидается непустой список строк"):
+        parse_product_document(raw)
+
+    raw["release_repos"] = ["owner/alpha", ""]
+    with pytest.raises(ConfigError, match="все репозитории должны быть строками"):
+        parse_product_document(raw)
+
+
+def test_load_products_reads_top_level_product_files_without_wrapper(
+    tmp_path: Path,
+) -> None:
+    """Проверяет один продукт на файл, включая вложенные каталоги, .yml и фильтры."""
+    family = tmp_path / "products.d"
+    nested = family / "search"
+    nested.mkdir(parents=True)
+    (family / "alpha.yaml").write_text(
         """
-products:
-  - key: custom
-    title: Custom Product
-    sheet_prefix: Custom
-    release_repos: [owner/repo]
-    tracking_repo: owner/repo
-    lines:
-      "1.2":
-        initial_latest: "1.2.3"
-        used_versions: ["1.2"]
+key: alpha
+title: Alpha
+group: core
+owner: team-a
+release_repos: [owner/alpha]
+tracking_repo: owner/alpha
+lines:
+  "1.0":
+    initial_latest: "1.0.1"
+    used_versions: ["1.0"]
 """,
         encoding="utf-8",
     )
-    settings = config.load_settings({"PRODUCTS_FILE": str(products_file)})
-    products = load_products(settings, env={})
-    assert len(products) == 1
-    assert products[0].key == "custom"
-    assert products[0].lines[0].line == "1.2"
+    (nested / "beta.yml").write_text(
+        """
+key: beta
+title: Beta
+group: search
+release_repos: [owner/beta]
+tracking_repo: owner/beta
+lines:
+  "2":
+    initial_latest: "2.1.0"
+    used_versions: ["2.0"]
+""",
+        encoding="utf-8",
+    )
+    (family / ".hidden.yaml").write_text("not: [valid", encoding="utf-8")
+    (family / "notes.txt").write_text("ignored", encoding="utf-8")
+    settings = config.load_settings({"PRODUCTS_FILE": str(family)})
+    products = load_products(settings)
+    assert [product.key for product in products] == ["alpha", "beta"]
+    assert products[0].owner == "team-a"
+    assert products[1].owner == ""
 
 
-def test_load_products_falls_back_to_legacy_env_when_file_missing(tmp_path: Path) -> None:
-    """Проверяет fallback на legacy-переменные окружения при отсутствии файла."""
-    settings = config.load_settings({"PRODUCTS_FILE": str(tmp_path / "missing.yaml")})
-    env = {
-        "RELEASE_REPOS": "opensearch-project/OpenSearch,opensearch-project/OpenSearch-Dashboards",
-        "DASHBOARDS_REPOS": "opensearch-project/OpenSearch-Dashboards",
-        "VERSION_TRACKING_REPO": "opensearch-project/OpenSearch",
-        "INITIAL_BRANCH_VERSIONS": "2:2.19.9,3:3.10.1",
-        "IN_USE_VERSIONS": "2.19,3.0,3.10",
-    }
-    products = load_products(settings, env=env)
-    assert [product.key for product in products] == ["opensearch", "dashboards"]
-    assert products[0].release_repos == ("opensearch-project/OpenSearch",)
-    assert products[0].line_map()["3"].used_versions == ("3.0", "3.10")
-    assert products[1].release_repos == ("opensearch-project/OpenSearch-Dashboards",)
+def test_load_products_reads_single_product_file(tmp_path: Path) -> None:
+    """Проверяет одиночный YAML-файл продукта."""
+    path = tmp_path / "single.yaml"
+    path.write_text(
+        """
+key: single
+title: Single
+release_repos: [owner/single]
+tracking_repo: owner/single
+lines:
+  "1":
+    initial_latest: "1.2.3"
+    used_versions: ["1.2"]
+""",
+        encoding="utf-8",
+    )
+    settings = config.load_settings({"PRODUCTS_FILE": str(path)})
+    products = load_products(settings)
+    assert [product.key for product in products] == ["single"]
+    assert products[0].sheet_prefix == "Single"
 
 
-def test_load_products_missing_file_and_no_legacy_env_raises(tmp_path: Path) -> None:
-    """Проверяет ошибку при отсутствии файла и legacy-настроек."""
-    settings = config.load_settings({"PRODUCTS_FILE": str(tmp_path / "missing.yaml")})
-    with pytest.raises(ConfigError, match="Не найден файл продуктов"):
-        load_products(settings, env={})
+def test_load_products_rejects_broken_yaml(tmp_path: Path) -> None:
+    """Проверяет ошибку синтаксиса YAML при загрузке файла."""
+    path = tmp_path / "broken.yaml"
+    path.write_text("key: [", encoding="utf-8")
+    settings = config.load_settings({"PRODUCTS_FILE": str(path)})
+    with pytest.raises(ConfigError, match="Некорректный YAML"):
+        load_products(settings)
 
 
-def test_parse_products_data_rejects_bad_top_level() -> None:
-    """Проверяет отклонение некорректной структуры верхнего уровня."""
-    with pytest.raises(ConfigError):
-        parse_products_data([])
-    with pytest.raises(ConfigError):
-        parse_products_data({"products": []})
+def test_load_products_missing_path_raises(tmp_path: Path) -> None:
+    """Проверяет ошибку при отсутствии каталога или файла продуктов."""
+    settings = config.load_settings({"PRODUCTS_FILE": str(tmp_path / "missing")})
+    with pytest.raises(ConfigError, match="Не найден путь к продуктам"):
+        load_products(settings)
+
+
+def test_catalog_rejects_multiple_products_in_one_file(tmp_path: Path) -> None:
+    """Проверяет отказ от старого списка products в файле каталога."""
+    family = tmp_path / "products.d"
+    family.mkdir()
+    (family / "many.yaml").write_text(
+        "products:\n  - key: one\n    title: One\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="не поддерживается"):
+        load_products_directory(family)
+
+
+def test_catalog_rejects_empty_directory(tmp_path: Path) -> None:
+    """Проверяет ошибку для каталога без YAML-файлов."""
+    family = tmp_path / "products.d"
+    family.mkdir()
+    with pytest.raises(ConfigError, match="не содержит YAML-файлов"):
+        load_products_directory(family)
 
 
 def test_validate_products_collects_relationship_errors() -> None:
-    """Проверяет сбор всех ошибок связей репозиториев, линий и версий."""
+    """Проверяет сбор ошибок репозиториев, линий и версий."""
     raw = make_product_raw(
         release_repos=["bad repo", "owner/repo", "owner/repo"],
         tracking_repo="missing/repo",
@@ -244,7 +322,7 @@ def test_validate_products_collects_relationship_errors() -> None:
         },
     )
     with pytest.raises(ConfigError) as exc_info:
-        validate_products(parse_products_data(raw))
+        validate_products((parse_product_document(raw),))
     message = str(exc_info.value)
     assert "некорректный формат репозитория" in message
     assert "указан повторно" in message
@@ -255,8 +333,26 @@ def test_validate_products_collects_relationship_errors() -> None:
     assert "версия '3.5.1' не относится к линии 3.5" in message
 
 
-def test_validate_products_rejects_overlapping_lines() -> None:
-    """Проверяет запрет одновременных мажорных и минорных линий."""
+def test_validate_products_rejects_bad_repository_and_empty_lines() -> None:
+    """Проверяет ошибки отсутствия репозиториев и линий после разбора."""
+    product = ProductConfig(
+        key="alpha",
+        title="Alpha",
+        sheet_prefix="Alpha",
+        release_repos=(),
+        tracking_repo="bad",
+        lines=(),
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        validate_products((product,))
+    message = str(exc_info.value)
+    assert "не задан release_repos" in message
+    assert "некорректный формат tracking_repo" in message
+    assert "не задано ни одной линии версий" in message
+
+
+def test_validate_products_rejects_overlapping_and_duplicate_lines() -> None:
+    """Проверяет запрет пересекающихся и повторяющихся линий."""
     raw = make_product_raw(
         lines={
             "3": {"initial_latest": "3.10.1", "used_versions": ["3.10"]},
@@ -264,29 +360,51 @@ def test_validate_products_rejects_overlapping_lines() -> None:
         }
     )
     with pytest.raises(ConfigError, match="пересекается с линией '3'"):
-        validate_products(parse_products_data(raw))
+        validate_products((parse_product_document(raw),))
+
+    duplicate = ProductConfig(
+        key="alpha",
+        title="Alpha",
+        sheet_prefix="Alpha",
+        release_repos=("owner/alpha",),
+        tracking_repo="owner/alpha",
+        lines=(
+            parse_product_document(make_product_raw()).lines[0],
+            parse_product_document(make_product_raw()).lines[0],
+        ),
+    )
+    with pytest.raises(ConfigError, match="линия версий повторяется"):
+        validate_products((duplicate,))
 
 
-def test_validate_products_checks_duplicates_and_sheet_names() -> None:
-    """Проверяет обнаружение дублирующихся ключей и префиксов листов."""
+def test_validate_products_checks_duplicates_prefixes_and_sheet_names() -> None:
+    """Проверяет обнаружение дублирующихся ключей, префиксов и имён листов."""
     raw = make_product_raw()
-    product = raw["products"][0]
-    second = product.copy()
-    second["key"] = "opensearch2"
-    second["title"] = "Другой"
-    raw["products"].append(second)
+    second = make_product_raw(
+        key="alpha",
+        title="Другой",
+        release_repos=["owner/other"],
+        tracking_repo="owner/other",
+    )
     with pytest.raises(ConfigError) as exc_info:
-        validate_products(parse_products_data(raw))
+        validate_products(
+            (parse_product_document(raw), parse_product_document(second))
+        )
     message = str(exc_info.value)
-    assert "sheet_prefix 'OpenSearch' повторяется" in message
-    assert "повторяется" in message
+    assert "ключ продукта повторяется" in message
+    assert "sheet_prefix 'Alpha' повторяется" in message
+    assert "имя листа Excel 'Alpha-Open' повторяется" in message
 
 
-def test_validate_products_limits_excel_sheet_length() -> None:
-    """Проверяет ограничение длины имён листов Excel."""
-    raw = make_product_raw(sheet_prefix="VeryLongProductPrefixName")
+def test_validate_products_rejects_bad_sheet_prefix_and_sheet_length() -> None:
+    """Проверяет запрещённые символы и длину имён листов Excel."""
+    bad_chars = make_product_raw(sheet_prefix="Bad/Name")
+    with pytest.raises(ConfigError, match="запрещённые символы Excel"):
+        validate_products((parse_product_document(bad_chars),))
+
+    too_long = make_product_raw(sheet_prefix="VeryLongProductPrefixName")
     with pytest.raises(ConfigError, match="длиннее 31"):
-        validate_products(parse_products_data(raw))
+        validate_products((parse_product_document(too_long),))
 
 
 def test_validate_products_requires_products() -> None:
@@ -295,14 +413,41 @@ def test_validate_products_requires_products() -> None:
         validate_products(())
 
 
-def test_legacy_products_validation_passes() -> None:
-    """Проверяет успешную валидацию legacy-конфигурации."""
-    settings = config.load_settings({"PRODUCTS_FILE": "/nonexistent/products.yaml"})
-    env = {
-        "RELEASE_REPOS": "opensearch-project/OpenSearch",
-        "DASHBOARDS_REPOS": "",
-        "VERSION_TRACKING_REPO": "opensearch-project/OpenSearch",
-    }
-    products: tuple[ProductConfig, ...] = load_products(settings, env=env)
-    assert len(products) == 1
-    assert products[0].lines
+def test_validate_products_rejects_invalid_group() -> None:
+    """Проверяет формат необязательного поля group."""
+    raw = make_product_raw()
+    raw["group"] = "Bad Group"
+    with pytest.raises(ConfigError, match="group должен соответствовать"):
+        validate_products((parse_product_document(raw),))
+
+
+def test_parse_product_rejects_empty_owner() -> None:
+    """Проверяет непустоту необязательного поля owner."""
+    raw = make_product_raw()
+    raw["owner"] = " "
+    with pytest.raises(ConfigError, match="owner: ожидается непустая строка"):
+        parse_product_document(raw)
+
+
+def test_validate_products_rejects_bad_initial_latest_and_empty_support_note() -> None:
+    """Проверяет формат initial_latest и пустой support_note после разбора."""
+    product = ProductConfig(
+        key="alpha",
+        title="Alpha",
+        sheet_prefix="Alpha",
+        release_repos=("owner/alpha",),
+        tracking_repo="owner/alpha",
+        lines=(
+            VersionLineConfig(
+                line="1",
+                initial_latest="bad",
+                used_versions=("bad",),
+                support_note="",
+            ),
+        ),
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        validate_products((product,))
+    message = str(exc_info.value)
+    assert "initial_latest должен быть версией" in message
+    assert "support_note не может быть пустым" in message

@@ -8,8 +8,8 @@ import weasyprint
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from config import Settings
-from opensearch_report.models import IssueItem, Release, ReportData, SummaryItem, SupportStatus
-from opensearch_report.report_service import resolve_max_severity
+from report_generator.models import IssueItem, Release, ReportData, SummaryItem, SupportStatus
+from report_generator.report_service import resolve_max_severity
 
 
 @dataclass(frozen=True, slots=True)

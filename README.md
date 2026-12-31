@@ -1,72 +1,155 @@
-# Автоматический генератор отчетов продуктов OpenSearch (Poetry + Excel + PDF)
+# Универсальный генератор отчётов по продуктам (Poetry + Excel + PDF)
 
-Проект на базе **Poetry** для регулярной генерации сводного отчета по обновлениям, уязвимостям и багам нескольких продуктов (OpenSearch, OpenSearch Dashboards, ETCD и др.) с разбивкой по мажорным и минорным линиям версий. Работает с GitHub API без использования ИИ.
+Проект на базе **Poetry** для регулярной генерации сводного отчёта по обновлениям, уязвимостям и багам произвольного набора продуктов из GitHub с разбивкой по мажорным и минорным линиям версий. Работает с GitHub API без использования ИИ.
 
 ## Что генерирует скрипт
 
-При запуске в папке `output/` создаются:
+При запуске в папке `output/` (или в каталоге из `OUTPUT_DIR`/preset) создаются:
 
 1. **Excel-книга (`.xlsx`)** с динамической структурой:
    - `Overview` — сводка по продуктам и линиям версий, матрица поддержки версий;
-   - `Releases` — релизы всех продуктов за отчетный период (продукт, линия, компонент, версия, дата, изменения, ссылка);
-   - `<Prefix>-Open` / `<Prefix>-Closed` — сводные открытые и закрытые issues/advisories по продукту. В колонке `Линия` указывается линия версий (`2`, `3`, `3.5`, `3.6`, `3.5, 3.6` для backport-записей или `Other` для неопределенных); записи дедуплицируются.
-2. **PDF-бюллетень (`.pdf`)** с корпоративной версткой A4 через Jinja2 и WeasyPrint: Overview, релизы, затем для каждого продукта матрица поддержки по линиям версий и сводные таблицы Open/Closed с колонкой `Линия`.
+   - `Releases` — релизы всех продуктов за отчётный период (продукт, линия, компонент, версия, дата, изменения, ссылка);
+   - `<Prefix>-Open` / `<Prefix>-Closed` — сводные открытые и закрытые issues/advisories по продукту. В колонке `Линия` указывается линия версий (`2`, `3`, `3.5`, `3.6`, `3.5, 3.6` для backport-записей или `Other` для неопределённых); записи дедуплицируются.
+2. **PDF-бюллетень (`.pdf`)** с корпоративной вёрсткой A4 через Jinja2 и WeasyPrint: Overview, релизы, затем для каждого продукта матрица поддержки по линиям версий и сводные таблицы Open/Closed с колонкой `Линия`.
 
-## Конфигурация продуктов (`products.yaml`)
+## Каталог продуктов
 
-Продукты, их репозитории и линии версий описываются в `products.yaml` в корне проекта:
+Продукты описываются в каталоге `products.d/`:
+
+- один YAML-файл — один продукт;
+- поддерживаются вложенные каталоги (`products.d/infrastructure/etcd.yaml`);
+- файлы обходятся рекурсивно в лексикографическом порядке;
+- скрытые файлы и файлы с расширением не `.yaml`/`.yml` игнорируются.
+
+Пример `products.d/infrastructure/etcd.yaml`:
 
 ```yaml
-products:
-  - key: opensearch
-    title: OpenSearch
-    sheet_prefix: OpenSearch
-    release_repos:
-      - opensearch-project/OpenSearch
-      - opensearch-project/security
-    tracking_repo: opensearch-project/OpenSearch
-    lines:
-      "2":
-        initial_latest: "2.19.9"
-        used_versions: ["2.15", "2.19"]
-        support_note: "Поддержка продлится до выхода OpenSearch 4.0."
-      "3":
-        initial_latest: "3.10.1"
-        used_versions: ["3.0", "3.3", "3.10"]
-        support_note: "Получает все актуальные патчи."
+key: etcd
+title: ETCD
+group: infrastructure
+owner: platform-team
+sheet_prefix: ETCD
+release_repos:
+  - etcd-io/etcd
+tracking_repo: etcd-io/etcd
+lines:
+  "3.5":
+    initial_latest: "3.5.37"
+    used_versions: ["3.5"]
+    support_note: "Поддержка ветки 3.5."
+  "3.6":
+    initial_latest: "3.6.18"
+    used_versions: ["3.6"]
+    support_note: "Получает все актуальные патчи."
 ```
+
+Поля продукта:
+
+- `key` — уникальный идентификатор продукта (`^[a-z0-9][a-z0-9_-]*$`);
+- `title` — отображаемое имя продукта;
+- `sheet_prefix` — префикс листов Excel (необязателен, по умолчанию `title`); уникален, без запрещённых символов Excel;
+- `release_repos` — репозитории `owner/repo` для сбора релизов, issues и advisories; данные каждого уникального репозитория загружаются один раз даже при использовании в нескольких продуктах;
+- `tracking_repo` — репозиторий из `release_repos`, по релизам которого определяется последняя версия каждой линии;
+- `lines` — линии версий: `initial_latest` (начальная последняя версия, если релизов нет), `used_versions` (версии для матрицы поддержки), `support_note` (текст политики поддержки). Для минорной линии в `used_versions` указывается она сама, например `["3.5"]`;
+- `group` — необязательная группа продуктов (`^[a-z0-9][a-z0-9_-]*$`) для выбора preset отчёта;
+- `owner` — необязательный владелец продукта (команда или ответственный).
 
 Линия версий задаётся ключом в `lines`:
 
 - `"3"` — мажорная линия (`3.x`);
 - `"3.5"` — минорная ветка (`3.5.x`).
 
-В одном продукте нельзя одновременно задавать пересекающиеся линии (например, `"3"` и `"3.5"`). Ключ `majors` поддерживается как устаревший алиас `lines`.
+В одном продукте нельзя одновременно задавать пересекающиеся линии (например, `"3"` и `"3.5"`).
 
-- `key` — уникальный идентификатор продукта (`^[a-z0-9][a-z0-9_-]*$`);
-- `title` — отображаемое имя продукта;
-- `sheet_prefix` — префикс листов Excel (необязателен, по умолчанию `title`); уникален, без запрещенных символов Excel;
-- `release_repos` — репозитории `owner/repo` для сбора релизов, issues и advisories; данные каждого уникального репозитория загружаются один раз даже при использовании в нескольких продуктах;
-- `tracking_repo` — репозиторий из `release_repos`, по релизам которого определяется последняя версия каждой линии;
-- `lines` — линии версий: `initial_latest` (начальная последняя версия, если релизов нет), `used_versions` (версии для матрицы поддержки), `support_note` (текст политики поддержки). Для минорной линии в `used_versions` указывается она сама, например `["3.5"]`.
+Переменная `PRODUCTS_FILE` может указывать на каталог продуктов или на отдельный YAML-файл одного продукта:
 
-Валидация `products.yaml` проверяет уникальность `key` и `sheet_prefix`, формат `owner/repo`, вхождение `tracking_repo` в `release_repos`, формат и непересечение линий, соответствие `initial_latest`/`used_versions` своей линии, а также длину (не более 31 символа) и уникальность будущих имен листов Excel.
+```env
+# Каталог продуктов (по умолчанию)
+PRODUCTS_FILE=products.d
+
+# Или отдельный файл одного продукта
+PRODUCTS_FILE=products.d/infrastructure/etcd.yaml
+```
+
+В репозитории уже есть примеры каталога: `products.d/opensearch.yaml`, `products.d/dashboards.yaml` и `products.d/infrastructure/etcd.yaml`.
+
+Валидация проверяет уникальность `key` и `sheet_prefix`, формат `owner/repo`, вхождение `tracking_repo` в `release_repos`, формат и непересечение линий, соответствие `initial_latest`/`used_versions` своей линии, формат `group`, а также длину (не более 31 символа) и уникальность имён листов Excel.
+
+## Presets отчётов
+
+Preset описывает, какие продукты включить в отчёт, его заголовок и каталог результатов. Presets лежат в `config/reports/<имя>.yaml`:
+
+```yaml
+# config/reports/etcd.yaml
+title: "Отчёт по ETCD"
+products:
+  - etcd
+output_dir: output/etcd
+```
+
+```yaml
+# config/reports/infrastructure.yaml
+title: "Отчёт по инфраструктурным продуктам"
+groups:
+  - infrastructure
+output_dir: output/infrastructure
+```
+
+Поля preset:
+
+- `products` — список ключей продуктов; порядок продуктов в отчёте соответствует порядку списка;
+- `groups` — список групп; продукты из групп добавляются в порядке каталога;
+- `title` — необязательный заголовок отчёта;
+- `output_dir` — необязательный каталог результатов;
+- `products_dir` — необязательный путь к каталогу продуктов (по умолчанию `products.d`).
+
+Если не задать ни `products`, ни `groups`, в отчёт попадут все продукты каталога. При наличии обоих фильтров результаты объединяются без дублей. Ссылки на неизвестные продукты или группы приводят к ошибке конфигурации.
+
+### Запуск отчёта по preset
+
+```bash
+# Общий отчёт по продуктам из config/reports/default.yaml
+poetry run python generate_report.py --report default
+
+# Отчёт только по ETCD
+poetry run python generate_report.py --report etcd
+
+# Отчёт по группе infrastructure
+poetry run python generate_report.py --report infrastructure
+```
+
+Preset можно выбрать и переменной окружения `REPORT_PRESET`:
+
+```env
+REPORT_PRESET=etcd
+```
+
+### Несколько отчётов за один запуск
+
+Опция `--reports` принимает несколько preset через пробел или запятую и последовательно создаёт отдельный комплект файлов для каждого:
+
+```bash
+poetry run python generate_report.py --reports default etcd infrastructure
+poetry run python generate_report.py --reports default,etcd,infrastructure
+```
+
+Для общего отчёта по всем продуктам каталога используйте `--report default` или запуск без `--report`/`--reports`. Опции `--report` и `--reports` взаимоисключающие.
+
+Переопределения на лету имеют приоритет над preset:
+
+```bash
+poetry run python generate_report.py \
+  --report etcd \
+  --output-dir output/etcd-2026-12 \
+  --start-date 2026-12-01T00:00:00Z \
+  --end-date 2026-12-31T23:59:59Z \
+  --period-label "Декабрь 2026"
+```
 
 ### Классификация записей по линиям версий
 
 - **Issues**: сначала по milestone, затем по labels (`backport/3.5`, `release-3.6`, `v3.5.2` и т.п.). Для минорной линии учитывается минорный номер, для мажорной — только major. Если найдено несколько линий (например, backport в 3.5 и 3.6), в сводной таблице запись показывается один раз с подписью `3.5, 3.6`. Если линия не определена или не настроена — запись попадает в сводную таблицу с подписью `Other`.
 - **Security advisories**: по пересечению `vulnerable_version_range` с диапазоном линии (`[3.5.0, 3.6.0)` для `3.5`); при неразбираемом диапазоне используется линия из `first_patched_version`. Записи без совпадения с настроенными линиями получают подпись `Other`. Если advisory затрагивает несколько линий, для каждой линии отдельно определяется статус Open/Closed (закрыт, только если все затрагивающие линию уязвимости имеют исправленную версию); в сводных таблицах запись отображается с теми линиями, для которых она соответственно открыта или закрыта.
-
-### Отдельный отчёт по ETCD
-
-В репозитории есть готовая конфигурация `products.etcd.yaml` с минорными линиями `3.5` и `3.6`. Запуск без отдельного CLI и без изменения имён выходных файлов:
-
-```bash
-PRODUCTS_FILE=products.etcd.yaml \
-REPORT_TITLE="Отчёт по ETCD" \
-OUTPUT_DIR=output/etcd \
-poetry run python generate_report.py
-```
 
 ## Установка и запуск (Poetry)
 
@@ -85,7 +168,8 @@ poetry run python generate_report.py
    - `AUTO_PREVIOUS_MONTH` — `true` для автоматического выбора прошлого календарного месяца;
    - `START_DATE`, `END_DATE`, `REPORT_PERIOD_LABEL` — ручной период отчёта (когда `AUTO_PREVIOUS_MONTH=false`);
    - `REPORT_TITLE` — заголовок отчёта в Excel/PDF;
-   - `PRODUCTS_FILE` — путь к файлу продуктов (по умолчанию `products.yaml`);
+   - `PRODUCTS_FILE` — путь к каталогу продуктов или отдельному YAML-файлу продукта (по умолчанию `products.d`);
+   - `REPORT_PRESET` — имя preset из `config/reports` (альтернатива `--report`);
    - `ENABLE_AUTO_TRANSLATE` — автоперевод на русский (`true`/`false`);
    - `TRANSLATE_REQUEST_DELAY` — пауза между запросами перевода в секундах (по умолчанию `0.3`);
    - `OUTPUT_DIR` — каталог для результатов;
@@ -96,38 +180,45 @@ poetry run python generate_report.py
 
    Если `.env` отсутствует или переменная не задана, используются значения по умолчанию. Переменные окружения, заданные в системе, имеют приоритет над `.env`.
 
-   **Совместимость со старыми настройками:** если файл `PRODUCTS_FILE` не найден, а в окружении задан `RELEASE_REPOS`, продукты собираются из legacy-переменных `RELEASE_REPOS`, `DASHBOARDS_REPOS`, `VERSION_TRACKING_REPO`, `INITIAL_BRANCH_VERSIONS`, `IN_USE_VERSIONS`. Этот режим предназначен для периода миграции; рекомендуется перейти на `products.yaml`.
-
 3. Запустите генерацию отчёта:
    ```bash
    poetry run python generate_report.py
    ```
 
 ## Структура проекта
-- `generate_report.py` — точка входа (`opensearch_report.cli.main`).
+
+- `generate_report.py` — точка входа (`report_generator.cli.main`).
 - `config.py` — загрузка `.env`/окружения в `Settings` и валидация глобальных настроек.
-- `products.yaml` — конфигурация продуктов, репозиториев и линий версий.
-- `products.etcd.yaml` — пример отдельной конфигурации для ETCD с ветками 3.5 и 3.6.
-- `opensearch_report/product_config.py` — загрузка и валидация `products.yaml` (с fallback на legacy env).
-- `opensearch_report/models.py` — доменные модели и DTO (продукты, линии версий, релизы, issues/advisories).
-- `opensearch_report/line_detection.py` — определение линий версий для релизов, issues и advisories.
-- `opensearch_report/github_client.py` — клиент GitHub API (пагинация, ретраи, rate limit).
-- `opensearch_report/translator.py` — потокобезопасный переводчик с кэшем и троттлингом.
-- `opensearch_report/report_service.py` — кэширующий сбор данных по репозиториям и формирование многопродуктового отчёта.
-- `opensearch_report/excel_exporter.py`, `pdf_exporter.py` — экспорт в Excel/PDF.
-- `opensearch_report/errors.py` — иерархия доменных ошибок.
+- `products.d/` — каталог продуктов: один YAML-файл на продукт.
+- `config/reports/` — presets отчётов (`default.yaml`, `etcd.yaml`, `infrastructure.yaml`).
+- `report_generator/product_config.py` — загрузка и валидация каталога или файла продукта.
+- `report_generator/report_preset.py` — загрузка presets, выбор продуктов по ключам и группам.
+- `report_generator/models.py` — доменные модели и DTO (продукты, линии версий, релизы, issues/advisories).
+- `report_generator/line_detection.py` — определение линий версий для релизов, issues и advisories.
+- `report_generator/github_client.py` — клиент GitHub API (пагинация, ретраи, rate limit).
+- `report_generator/translator.py` — потокобезопасный переводчик с кэшем и троттлингом.
+- `report_generator/report_service.py` — кэширующий сбор данных по репозиториям и формирование многопродуктового отчёта.
+- `report_generator/excel_exporter.py`, `pdf_exporter.py` — экспорт в Excel/PDF.
+- `report_generator/errors.py` — иерархия доменных ошибок.
 - `templates/report_template.html` — HTML-шаблон PDF.
 
 ## Тесты и линтер
+
 ```bash
 poetry run pytest
 poetry run ruff check .
 poetry run mypy
 poetry run interrogate .
 ```
+
 Pytest запускает замер покрытия (`pytest-cov`) с минимальным порогом 80%. CI-пайплайн настроен в `.github/workflows/ci.yml` (Python 3.10–3.14).
 
 ## Запуск по расписанию (Cron)
+
 ```cron
-0 9 1 * * cd /path/to/opensearch_report_generator && /root/.local/bin/poetry run python generate_report.py >> cron.log 2>&1
+# Общий отчёт раз в месяц
+0 9 1 * * cd /path/to/product_report_generator && /root/.local/bin/poetry run python generate_report.py --report default >> cron.log 2>&1
+
+# Инфраструктурный отчёт раз в неделю
+0 9 * * 1 cd /path/to/product_report_generator && /root/.local/bin/poetry run python generate_report.py --report infrastructure >> cron.log 2>&1
 ```

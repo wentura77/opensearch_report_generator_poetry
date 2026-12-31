@@ -1,18 +1,18 @@
 """Загрузка и валидация глобальных настроек отчёта из переменных окружения (и .env).
 
-Описание продуктов и их линий версий вынесено в отдельный products.yaml и
-загружается модулем opensearch_report.product_config.
+Описание продуктов и их линий версий вынесено в каталог products.d и
+загружается модулем report_generator.product_config.
 """
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-from opensearch_report.errors import ConfigError
+from report_generator.errors import ConfigError
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
@@ -44,8 +44,9 @@ class Settings:
         end_dt: Конец периода как timezone-aware datetime.
         report_period_label: Человекочитаемая подпись периода.
         report_title: Заголовок отчёта для Excel и PDF.
+        report_preset: Необязательное имя preset отчёта из ``config/reports``.
         github_token: Токен доступа к GitHub API.
-        products_file: Путь к файлу описания продуктов.
+        products_file: Путь к файлу или каталогу описания продуктов.
         max_issues_per_tab: Лимит записей в сводной таблице продукта.
         enable_auto_translate: Флаг автоматического перевода текстов.
         translate_request_delay: Пауза между запросами перевода в секундах.
@@ -61,6 +62,7 @@ class Settings:
     end_dt: datetime
     report_period_label: str
     report_title: str
+    report_preset: str
     github_token: str
     products_file: str
     max_issues_per_tab: int
@@ -207,8 +209,9 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         end_dt=end_dt,
         report_period_label=report_period_label,
         report_title=source.get("REPORT_TITLE", "Бюллетень безопасности и релизов продуктов"),
+        report_preset=source.get("REPORT_PRESET", "").strip(),
         github_token=source.get("GITHUB_TOKEN", ""),
-        products_file=source.get("PRODUCTS_FILE", "products.yaml"),
+        products_file=source.get("PRODUCTS_FILE", "products.d"),
         max_issues_per_tab=_env_int(source, "MAX_ISSUES_PER_TAB", 25),
         enable_auto_translate=_env_bool(source, "ENABLE_AUTO_TRANSLATE", True),
         translate_request_delay=_env_float(source, "TRANSLATE_REQUEST_DELAY", 0.3),
@@ -216,6 +219,52 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         max_workers=_env_int(source, "MAX_WORKERS", 8),
         translate_workers=_env_int(source, "TRANSLATE_WORKERS", 4),
         request_timeout=_env_int(source, "REQUEST_TIMEOUT", 15),
+    )
+
+
+def apply_period_overrides(
+    settings: Settings,
+    *,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    report_period_label: str | None = None,
+) -> Settings:
+    """Применяет переопределения периода отчёта из CLI.
+
+    Args:
+        settings: Исходные настройки.
+        start_date: Новое начало периода в ISO 8601 UTC или ``None``.
+        end_date: Новый конец периода в ISO 8601 UTC или ``None``.
+        report_period_label: Новая подпись периода или ``None``.
+
+    Returns:
+        Новые настройки с пересчитанными ``start_dt`` и ``end_dt``.
+
+    Raises:
+        ConfigError: Если переданная дата не является корректным ISO 8601.
+    """
+    new_start = settings.start_date if start_date is None else start_date.strip()
+    new_end = settings.end_date if end_date is None else end_date.strip()
+    try:
+        start_dt = _parse_iso_utc(new_start)
+        end_dt = _parse_iso_utc(new_end)
+    except ValueError as exc:
+        raise ConfigError(f"Некорректная дата периода START_DATE/END_DATE: {exc}") from exc
+    if end_dt.microsecond == 0:
+        end_dt = end_dt.replace(microsecond=999999)
+    if report_period_label is not None:
+        label = report_period_label.strip()
+    elif start_date is not None or end_date is not None:
+        label = f"{new_start[:10]} — {new_end[:10]}"
+    else:
+        label = settings.report_period_label
+    return replace(
+        settings,
+        start_date=new_start,
+        end_date=new_end,
+        start_dt=start_dt,
+        end_dt=end_dt,
+        report_period_label=label,
     )
 
 
@@ -246,6 +295,10 @@ def validate_settings(settings: Settings) -> None:
         errors.append("не задан PRODUCTS_FILE")
     if not settings.report_title.strip():
         errors.append("REPORT_TITLE не может быть пустым")
+    if not settings.report_period_label.strip():
+        errors.append("REPORT_PERIOD_LABEL не может быть пустым")
+    if not settings.output_dir.strip():
+        errors.append("OUTPUT_DIR не может быть пустым")
 
     if errors:
         raise ConfigError("; ".join(errors))

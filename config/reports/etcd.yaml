@@ -1,0 +1,4 @@
+title: "Отчёт по ETCD"
+products:
+  - etcd
+output_dir: output/etcd

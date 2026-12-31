@@ -4,13 +4,13 @@ from pathlib import Path
 import pytest
 
 import config
-from opensearch_report import cli
-from opensearch_report.errors import ConfigError
-from opensearch_report.models import ReportData
-from opensearch_report.product_config import ProductConfig, VersionLineConfig
+from report_generator import cli
+from report_generator.errors import ConfigError
+from report_generator.models import ReportData
+from report_generator.product_config import ProductConfig, VersionLineConfig
 
 BASE_ENV = {
-    "PRODUCTS_FILE": str(Path(__file__).resolve().parent.parent / "products.yaml"),
+    "PRODUCTS_FILE": "products.d",
 }
 
 
@@ -179,7 +179,7 @@ def test_main_handles_config_error_with_exit_code(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(cli, "load_settings", fake_load_settings)
     with pytest.raises(SystemExit) as exc_info:
-        cli.main()
+        cli.main([])
     assert exc_info.value.code == 1
 
 
@@ -198,6 +198,160 @@ def test_main_runs_with_valid_settings_and_products(monkeypatch: pytest.MonkeyPa
         ),
     )
 
-    cli.main()
+    cli.main([])
 
     assert run_calls == [(settings, products)]
+
+
+def test_parse_arguments_supports_report_and_overrides() -> None:
+    """Проверяет разбор всех CLI-аргументов в типизированную структуру."""
+    arguments = cli.parse_arguments(
+        [
+            "--report",
+            "etcd",
+            "--output-dir",
+            "out/custom",
+            "--start-date",
+            "2026-01-01T00:00:00Z",
+            "--end-date",
+            "2026-01-31T23:59:59Z",
+            "--period-label",
+            "Январь 2026",
+        ]
+    )
+    assert arguments == cli.CliArguments(
+        report="etcd",
+        output_dir="out/custom",
+        start_date="2026-01-01T00:00:00Z",
+        end_date="2026-01-31T23:59:59Z",
+        period_label="Январь 2026",
+    )
+
+
+def test_main_applies_etcd_preset_and_selects_product(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Проверяет запуск по preset etcd из каталога products.d."""
+    settings = config.load_settings(BASE_ENV)
+    calls: list[tuple[config.Settings, tuple[ProductConfig, ...]]] = []
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    monkeypatch.setattr(
+        cli,
+        "run",
+        lambda loaded_settings, loaded_products: calls.append(
+            (loaded_settings, loaded_products)
+        ),
+    )
+
+    cli.main(["--report", "etcd"])
+
+    assert len(calls) == 1
+    loaded_settings, loaded_products = calls[0]
+    assert loaded_settings.report_title == "Отчёт по ETCD"
+    assert loaded_settings.output_dir == "output/etcd"
+    assert loaded_settings.products_file == "products.d"
+    assert [product.key for product in loaded_products] == ["etcd"]
+
+
+def test_main_applies_preset_from_env_and_cli_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Проверяет preset из REPORT_PRESET и приоритет CLI-переопределений."""
+    settings = config.load_settings({**BASE_ENV, "REPORT_PRESET": "infrastructure"})
+    calls: list[tuple[config.Settings, tuple[ProductConfig, ...]]] = []
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    monkeypatch.setattr(
+        cli,
+        "run",
+        lambda loaded_settings, loaded_products: calls.append(
+            (loaded_settings, loaded_products)
+        ),
+    )
+
+    cli.main(
+        [
+            "--output-dir",
+            "output/custom",
+            "--start-date",
+            "2026-01-01T00:00:00Z",
+            "--end-date",
+            "2026-01-31T23:59:59Z",
+            "--period-label",
+            "Январь 2026",
+        ]
+    )
+
+    loaded_settings, loaded_products = calls[0]
+    assert loaded_settings.output_dir == "output/custom"
+    assert loaded_settings.start_date == "2026-01-01T00:00:00Z"
+    assert loaded_settings.end_date == "2026-01-31T23:59:59Z"
+    assert loaded_settings.report_period_label == "Январь 2026"
+    assert [product.key for product in loaded_products] == ["etcd"]
+
+
+def test_main_reports_unknown_preset_as_config_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Проверяет централизованную обработку неизвестного preset."""
+    settings = config.load_settings(BASE_ENV)
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["--report", "missing"])
+    assert exc_info.value.code == 1
+
+
+def test_parse_arguments_supports_multiple_reports() -> None:
+    """Проверяет разбор --reports через пробел, запятую и дедупликацию."""
+    arguments = cli.parse_arguments(
+        ["--reports", "etcd,infrastructure", "etcd"]
+    )
+    assert arguments.report is None
+    assert arguments.reports == ("etcd", "infrastructure")
+    assert cli._report_names("invalid") == ()
+    assert cli._report_names(["etcd", 1]) == ("etcd",)
+    assert cli._report_names(None) is None
+
+
+def test_parse_arguments_rejects_report_conflicts_and_empty_reports() -> None:
+    """Проверяет взаимоисключение --report/--reports и пустой список."""
+    with pytest.raises(SystemExit) as conflict:
+        cli.parse_arguments(["--report", "etcd", "--reports", "etcd"])
+    assert conflict.value.code == 2
+
+    with pytest.raises(SystemExit) as empty:
+        cli.parse_arguments(["--reports", ","])
+    assert empty.value.code == 2
+
+
+def test_main_generates_multiple_reports_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Проверяет генерацию нескольких отчётов по --reports за один запуск."""
+    settings = config.load_settings(
+        {**BASE_ENV, "REPORT_PRESET": "infrastructure"}
+    )
+    calls: list[tuple[config.Settings, tuple[ProductConfig, ...]]] = []
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    monkeypatch.setattr(
+        cli,
+        "run",
+        lambda loaded_settings, loaded_products: calls.append(
+            (loaded_settings, loaded_products)
+        ),
+    )
+
+    cli.main(["--reports", "default,etcd"])
+
+    assert len(calls) == 2
+    general_settings, general_products = calls[0]
+    assert general_settings.report_title == settings.report_title
+    assert general_settings.output_dir == "output"
+    assert [product.key for product in general_products] == [
+        "dashboards",
+        "etcd",
+        "opensearch",
+    ]
+    etcd_settings, etcd_products = calls[1]
+    assert etcd_settings.report_title == "Отчёт по ETCD"
+    assert etcd_settings.output_dir == "output/etcd"
+    assert [product.key for product in etcd_products] == ["etcd"]
