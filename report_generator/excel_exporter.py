@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import openpyxl
 from openpyxl.cell.cell import Cell
@@ -12,7 +12,65 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from config import Settings
 from report_generator.models import IssueItem, ReportData, SummaryItem, SupportStatus
+from report_generator.report_rules import ReportRules, get_report_rules
 from report_generator.report_service import resolve_max_severity
+from report_generator.report_style import ExcelStyle, FontStyle, get_report_style
+from report_generator.report_texts import ExcelTexts, get_report_texts
+
+BorderStyle = Literal[
+    "dashDot",
+    "dashDotDot",
+    "dashed",
+    "dotted",
+    "double",
+    "hair",
+    "medium",
+    "mediumDashDot",
+    "mediumDashDotDot",
+    "mediumDashed",
+    "none",
+    "slantDashDot",
+    "thick",
+    "thin",
+]
+UnderlineStyle = Literal[
+    "single",
+    "double",
+    "singleAccounting",
+    "doubleAccounting",
+    "none",
+]
+
+
+def _make_font(family: str, spec: FontStyle) -> Font:
+    """Создаёт шрифт openpyxl из конфигурации стиля.
+
+    Args:
+        family: Имя семейства шрифтов.
+        spec: Параметры шрифта из YAML.
+
+    Returns:
+        Настроенный объект ``Font``.
+    """
+    return Font(
+        name=family,
+        size=spec.size,
+        bold=spec.bold,
+        color=spec.color,
+        underline=cast(UnderlineStyle | None, spec.underline),
+    )
+
+
+def _make_fill(color: str) -> PatternFill:
+    """Создаёт сплошную заливку openpyxl заданного цвета.
+
+    Args:
+        color: Цвет в HEX без ``#``.
+
+    Returns:
+        Настроенная заливка ``PatternFill``.
+    """
+    return PatternFill(start_color=color, end_color=color, fill_type="solid")
 
 
 class _Styles:
@@ -34,30 +92,38 @@ class _Styles:
         font_high: Шрифт высоких рисков.
         font_medium: Шрифт средних рисков.
         font_ok: Шрифт статуса поддержки.
+        row_heights: Высоты строк по назначению.
+        column_widths: Ширины колонок по листам.
     """
 
-    def __init__(self) -> None:
-        """Инициализирует набор стилей Excel.
+    def __init__(self, style: ExcelStyle) -> None:
+        """Инициализирует набор стилей Excel из конфигурации.
 
-        Returns:
-            ``None``.
+        Args:
+            style: Стилевые параметры Excel из YAML.
         """
-        thin = Side(style="thin", color="CBD5E1")
+        thin = Side(
+            style=cast(BorderStyle, style.border_style),
+            color=style.border_color,
+        )
         self.border = Border(left=thin, right=thin, top=thin, bottom=thin)
-        self.fill_banner = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
-        self.fill_hdr = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
-        self.fill_high = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
-        self.fill_med = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
-        self.fill_ok = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
-        self.fill_eol = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
-        self.font_banner = Font(name="Calibri", size=13, bold=True, color="FFFFFF")
-        self.font_hdr = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-        self.font_subhdr = Font(name="Calibri", size=11, bold=True, color="0F172A")
-        self.font_body = Font(name="Calibri", size=10, color="1E293B")
-        self.font_link = Font(name="Calibri", size=10, color="0284C7", underline="single")
-        self.font_high = Font(name="Calibri", size=10, bold=True, color="B91C1C")
-        self.font_medium = Font(name="Calibri", size=10, bold=True, color="B45309")
-        self.font_ok = Font(name="Calibri", size=10, bold=True, color="15803D")
+        self.fill_banner = _make_fill(style.fills["banner"])
+        self.fill_hdr = _make_fill(style.fills["header"])
+        self.fill_high = _make_fill(style.fills["high"])
+        self.fill_med = _make_fill(style.fills["medium"])
+        self.fill_ok = _make_fill(style.fills["ok"])
+        self.fill_eol = _make_fill(style.fills["eol"])
+        family = style.font_family
+        self.font_banner = _make_font(family, style.fonts["banner"])
+        self.font_hdr = _make_font(family, style.fonts["header"])
+        self.font_subhdr = _make_font(family, style.fonts["subheader"])
+        self.font_body = _make_font(family, style.fonts["body"])
+        self.font_link = _make_font(family, style.fonts["link"])
+        self.font_high = _make_font(family, style.fonts["high"])
+        self.font_medium = _make_font(family, style.fonts["medium"])
+        self.font_ok = _make_font(family, style.fonts["ok"])
+        self.row_heights = style.row_heights
+        self.column_widths = style.column_widths
 
 
 def _style_header_row(ws: Worksheet, row_idx: int, col_count: int, styles: _Styles) -> None:
@@ -92,39 +158,41 @@ def _style_body_row(ws: Worksheet, row_idx: int, col_count: int, styles: _Styles
         cell.alignment = Alignment(wrap_text=True, vertical="top")
 
 
-def _build_overview(ws: Worksheet, data: ReportData, settings: Settings, styles: _Styles) -> None:
-    """Заполняет лист ``Overview`` сводкой по продуктам и статусу поддержки.
+def _build_overview(
+    ws: Worksheet,
+    data: ReportData,
+    settings: Settings,
+    styles: _Styles,
+    texts: ExcelTexts,
+    rules: ReportRules,
+) -> None:
+    """Заполняет лист сводки продуктами, линиями и статусом поддержки.
 
     Args:
         ws: Целевой лист книги.
         data: Полный набор данных отчёта.
         settings: Глобальные настройки отчёта.
         styles: Набор стилей книги.
+        texts: Тексты Excel-отчёта.
+        rules: Бизнес-правила отчёта.
     """
-    ws.title = "Overview"
+    ws.title = texts.sheets.overview
     ws.views.sheetView[0].showGridLines = True
-    ws.merge_cells("A1:F1")
+    headers = list(texts.overview.headers)
+    end_column = get_column_letter(len(headers))
+    ws.merge_cells(f"A1:{end_column}1")
     ws["A1"] = (
-        f"{settings.report_title} — {settings.report_period_label} (Self-Hosted / Upstream)"
+        f"{settings.report_title} — {settings.report_period_label} ({texts.banner_suffix})"
     )
     ws["A1"].font = styles.font_banner
     ws["A1"].fill = styles.fill_banner
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
-    ws.row_dimensions[1].height = 30
+    ws.row_dimensions[1].height = styles.row_heights["title"]
 
-    ws["A3"] = "1. Сводка по продуктам и линиям версий"
+    ws["A3"] = texts.overview.title
     ws["A3"].font = styles.font_subhdr
-    ws.append(
-        [
-            "Продукт",
-            "Линия",
-            "Последняя версия",
-            "Открыто",
-            "Закрыто",
-            "Макс. критичность",
-        ]
-    )
-    _style_header_row(ws, ws.max_row, 6, styles)
+    ws.append(headers)
+    _style_header_row(ws, ws.max_row, len(headers), styles)
 
     for product in data.products:
         for line in product.lines:
@@ -132,14 +200,14 @@ def _build_overview(ws: Worksheet, data: ReportData, settings: Settings, styles:
             ws.append(
                 [
                     product.title,
-                    f"{line.line}.x",
+                    f"{line.line}{texts.line_suffix}",
                     line.latest_version_label,
                     len(line.open_items),
                     len(line.closed_items),
                     max_severity,
                 ]
             )
-            _style_body_row(ws, ws.max_row, 6, styles)
+            _style_body_row(ws, ws.max_row, len(headers), styles)
         if product.unassigned_open or product.unassigned_closed:
             max_severity, _ = resolve_max_severity(
                 [*product.unassigned_open, *product.unassigned_closed]
@@ -147,66 +215,82 @@ def _build_overview(ws: Worksheet, data: ReportData, settings: Settings, styles:
             ws.append(
                 [
                     product.title,
-                    "Other",
-                    "—",
+                    texts.other_line,
+                    texts.empty_value,
                     len(product.unassigned_open),
                     len(product.unassigned_closed),
                     max_severity,
                 ]
             )
-            _style_body_row(ws, ws.max_row, 6, styles)
+            _style_body_row(ws, ws.max_row, len(headers), styles)
 
     if data.products:
-        ws.append(
-            [
-                "Отчетный период",
-                f"{settings.start_date[:10]} — {settings.end_date[:10]}",
-                settings.report_period_label,
-                "",
-                "",
-                "",
-            ]
-        )
-        _style_body_row(ws, ws.max_row, 6, styles)
+        period_row = [
+            texts.overview.period_label,
+            f"{settings.start_date[:10]} — {settings.end_date[:10]}",
+            settings.report_period_label,
+            *[texts.empty_value] * max(0, len(headers) - 3),
+        ]
+        ws.append(period_row)
+        _style_body_row(ws, ws.max_row, len(headers), styles)
 
-    _build_support_section(ws, data, styles)
+    _build_support_section(ws, data, styles, texts, rules)
 
-    for idx, width in enumerate([30, 16, 24, 14, 14, 24], start=1):
+    for idx, width in enumerate(styles.column_widths["overview"], start=1):
         ws.column_dimensions[get_column_letter(idx)].width = width
 
 
-def _build_support_section(ws: Worksheet, data: ReportData, styles: _Styles) -> None:
-    """Добавляет на лист ``Overview`` таблицу статуса поддержки версий.
+def _build_support_section(
+    ws: Worksheet,
+    data: ReportData,
+    styles: _Styles,
+    texts: ExcelTexts,
+    rules: ReportRules,
+) -> None:
+    """Добавляет на сводный лист таблицу статуса поддержки версий.
 
     Args:
-        ws: Лист ``Overview``.
+        ws: Сводный лист книги.
         data: Полный набор данных отчёта.
         styles: Набор стилей книги.
+        texts: Тексты Excel-отчёта.
+        rules: Бизнес-правила отчёта.
     """
     start_row = ws.max_row + 2
-    ws.cell(
-        row=start_row,
-        column=1,
-        value="2. Статус поддержки релизов (Upstream Maintenance Policy)",
-    ).font = styles.font_subhdr
-    ws.append(["Продукт", "Линия", "Версия", "Статус поддержки", "Примечание и целевой путь обновления"])
-    _style_header_row(ws, ws.max_row, 5, styles)
+    ws.cell(row=start_row, column=1, value=texts.support.title).font = styles.font_subhdr
+    headers = list(texts.support.headers)
+    ws.append(headers)
+    _style_header_row(ws, ws.max_row, len(headers), styles)
     for product in data.products:
         for line in product.lines:
             for item in line.support_matrix:
                 ws.append(
                     [
                         product.title,
-                        f"{line.line}.x",
+                        f"{line.line}{texts.line_suffix}",
                         item.version,
                         item.status,
                         item.note,
                     ]
                 )
-                _style_support_row(ws, ws.max_row, item, styles)
+                _style_support_row(
+                    ws,
+                    ws.max_row,
+                    item,
+                    styles,
+                    rules.support.supported_status,
+                    len(headers),
+                )
 
 
-def _style_support_row(ws: Worksheet, row_idx: int, item: SupportStatus, styles: _Styles) -> None:
+def _style_support_row(
+    ws: Worksheet,
+    row_idx: int,
+    item: SupportStatus,
+    styles: _Styles,
+    supported_status: str,
+    col_count: int,
+) -> None:
     """Оформляет строку матрицы поддержки.
 
     Args:
@@ -214,12 +298,14 @@ def _style_support_row(ws: Worksheet, row_idx: int, item: SupportStatus, styles:
         row_idx: Номер строки.
         item: Строка статуса поддержки.
         styles: Набор стилей книги.
+        supported_status: Текст статуса поддерживаемой версии.
+        col_count: Количество колонок таблицы поддержки.
     """
-    for col_idx in range(1, 6):
+    for col_idx in range(1, col_count + 1):
         cell = ws.cell(row=row_idx, column=col_idx)
         cell.border = styles.border
         cell.alignment = Alignment(wrap_text=True, vertical="top")
-        if col_idx == 4 and item.status == "На поддержке":
+        if col_idx == 4 and item.status == supported_status:
             cell.fill = styles.fill_ok
             cell.font = styles.font_ok
         elif col_idx == 4:
@@ -229,41 +315,46 @@ def _style_support_row(ws: Worksheet, row_idx: int, item: SupportStatus, styles:
             cell.font = styles.font_body
 
 
-def _build_releases_sheet(wb: openpyxl.Workbook, data: ReportData, styles: _Styles) -> None:
-    """Создаёт лист ``Releases`` с релизами всех продуктов.
+def _build_releases_sheet(
+    wb: openpyxl.Workbook,
+    data: ReportData,
+    styles: _Styles,
+    texts: ExcelTexts,
+) -> None:
+    """Создаёт лист релизов всех продуктов.
 
     Args:
         wb: Книга Excel.
         data: Полный набор данных отчёта.
         styles: Набор стилей книги.
+        texts: Тексты Excel-отчёта.
     """
-    ws = wb.create_sheet("Releases")
+    ws = wb.create_sheet(texts.sheets.releases)
     ws.views.sheetView[0].showGridLines = True
     ws.freeze_panes = "A2"
-    headers = [
-        "Продукт",
-        "Линия",
-        "Компонент",
-        "Версия",
-        "Дата выхода",
-        "Ключевые изменения",
-        "Ссылка на релиз",
-    ]
+    headers = list(texts.releases.headers)
     ws.append(headers)
     _style_header_row(ws, 1, len(headers), styles)
-    ws.row_dimensions[1].height = 24
+    ws.row_dimensions[1].height = styles.row_heights["header"]
 
     product_titles = {product.key: product.title for product in data.products}
     releases = data.all_releases()
     if not releases:
-        ws.append(["—", "—", "—", "—", "—", "В данном периоде новых релизов не выходило", "—"])
+        empty_row = [texts.empty_value] * len(headers)
+        if len(empty_row) >= 2:
+            empty_row[-2] = texts.releases.empty_note
+        ws.append(empty_row)
         _style_body_row(ws, ws.max_row, len(headers), styles)
     else:
         for release in releases:
             ws.append(
                 [
                     product_titles.get(release.product_key, release.product_key),
-                    f"{release.line}.x" if release.line else "",
+                    (
+                        f"{release.line}{texts.line_suffix}"
+                        if release.line
+                        else ""
+                    ),
                     release.repo,
                     release.version,
                     release.date,
@@ -274,13 +365,13 @@ def _build_releases_sheet(wb: openpyxl.Workbook, data: ReportData, styles: _Styl
             row_idx = ws.max_row
             _style_body_row(ws, row_idx, len(headers), styles)
             if release.url:
-                link_cell = ws.cell(row=row_idx, column=7)
+                link_cell = ws.cell(row=row_idx, column=len(headers))
                 link_cell.hyperlink = release.url
                 link_cell.font = styles.font_link
 
     if ws.max_row > 1:
-        ws.auto_filter.ref = f"A1:G{ws.max_row}"
-    for idx, width in enumerate([22, 10, 22, 16, 16, 58, 42], start=1):
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{ws.max_row}"
+    for idx, width in enumerate(styles.column_widths["releases"], start=1):
         ws.column_dimensions[get_column_letter(idx)].width = width
 
 
@@ -290,6 +381,7 @@ def _populate_summary_tab(
     entries: list[SummaryItem],
     date_column_name: str,
     styles: _Styles,
+    texts: ExcelTexts,
 ) -> None:
     """Создаёт сводную вкладку Open или Closed для продукта.
 
@@ -299,24 +391,17 @@ def _populate_summary_tab(
         entries: Строки сводной таблицы.
         date_column_name: Заголовок столбца даты.
         styles: Набор стилей книги.
+        texts: Тексты Excel-отчёта.
     """
     ws = wb.create_sheet(title)
     ws.views.sheetView[0].showGridLines = True
     ws.freeze_panes = "A2"
-    headers = [
-        "Линия",
-        "ID / CVE",
-        "Компонент",
-        "Тип",
-        "Критичность",
-        date_column_name,
-        "Затронутые / Целевые версии",
-        "Описание проблемы / исправления",
-        "Ссылка на источник",
-    ]
+    before = list(texts.summary.headers_before_date)
+    after = list(texts.summary.headers_after_date)
+    headers = [*before, date_column_name, *after]
     ws.append(headers)
     _style_header_row(ws, 1, len(headers), styles)
-    ws.row_dimensions[1].height = 24
+    ws.row_dimensions[1].height = styles.row_heights["header"]
 
     for entry in entries:
         item = entry.item
@@ -334,11 +419,19 @@ def _populate_summary_tab(
             ]
         )
         row_idx = ws.max_row
-        _style_issue_row(ws.cell, row_idx, len(headers), item, styles)
+        _style_issue_row(
+            ws.cell,
+            row_idx,
+            len(headers),
+            item,
+            styles,
+            severity_col=len(before),
+            url_col=len(headers),
+        )
 
     if ws.max_row > 1:
-        ws.auto_filter.ref = f"A1:I{ws.max_row}"
-    for idx, width in enumerate([12, 18, 22, 16, 15, 16, 26, 58, 42], start=1):
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{ws.max_row}"
+    for idx, width in enumerate(styles.column_widths["summary"], start=1):
         ws.column_dimensions[get_column_letter(idx)].width = width
 
 
@@ -348,6 +441,9 @@ def _style_issue_row(
     col_count: int,
     item: IssueItem,
     styles: _Styles,
+    *,
+    severity_col: int,
+    url_col: int,
 ) -> None:
     """Оформляет строку сводной таблицы issues/advisories.
 
@@ -357,12 +453,14 @@ def _style_issue_row(
         col_count: Количество столбцов таблицы.
         item: Запись issue или advisory.
         styles: Набор стилей книги.
+        severity_col: Номер колонки критичности.
+        url_col: Номер колонки ссылки на источник.
     """
     for col_idx in range(1, col_count + 1):
         cell = get_cell(row=row_idx, column=col_idx)
         cell.border = styles.border
         cell.alignment = Alignment(wrap_text=True, vertical="top")
-        if col_idx == 5:
+        if col_idx == severity_col:
             severity = item.severity.lower()
             if "high" in severity or "critical" in severity:
                 cell.fill = styles.fill_high
@@ -372,44 +470,68 @@ def _style_issue_row(
                 cell.font = styles.font_medium
             else:
                 cell.font = styles.font_body
-        elif col_idx == 9 and item.url:
+        elif col_idx == url_col and item.url:
             cell.hyperlink = item.url
             cell.font = styles.font_link
         else:
             cell.font = styles.font_body
 
 
-def export_excel(path: str | Path, data: ReportData, settings: Settings) -> None:
+def export_excel(
+    path: str | Path,
+    data: ReportData,
+    settings: Settings,
+    *,
+    style: ExcelStyle | None = None,
+    texts: ExcelTexts | None = None,
+    rules: ReportRules | None = None,
+) -> None:
     """Сохраняет данные отчёта в Excel-книгу.
 
-    В книгу добавляются листы ``Overview``, ``Releases`` и по два сводных
-    листа Open/Closed для каждого продукта.
+    В книгу добавляются листы сводки, релизов и по два сводных листа
+    Open/Closed для каждого продукта. Названия и оформление берутся из
+    конфигурационных YAML-файлов.
 
     Args:
         path: Путь для сохранения файла ``.xlsx``.
         data: Полный набор данных отчёта.
         settings: Глобальные настройки отчёта.
+        style: Необязательные стилевые параметры Excel.
+        texts: Необязательные тексты Excel.
+        rules: Необязательные бизнес-правила отчёта.
 
     Raises:
         OSError: Если не удалось записать файл.
     """
+    active_style = style or get_report_style()
+    active_texts = texts or get_report_texts()
+    active_rules = rules or get_report_rules()
     wb = openpyxl.Workbook()
-    styles = _Styles()
-    _build_overview(cast(Worksheet, wb.active), data, settings, styles)
-    _build_releases_sheet(wb, data, styles)
+    styles = _Styles(active_style)
+    _build_overview(
+        cast(Worksheet, wb.active),
+        data,
+        settings,
+        styles,
+        active_texts,
+        active_rules,
+    )
+    _build_releases_sheet(wb, data, styles, active_texts)
     for product in data.products:
         _populate_summary_tab(
             wb,
-            f"{product.sheet_prefix}-Open",
+            f"{product.sheet_prefix}{active_texts.sheets.open_suffix}",
             product.summary_open,
-            "Дата создания",
+            active_texts.summary.open_date_column,
             styles,
+            active_texts,
         )
         _populate_summary_tab(
             wb,
-            f"{product.sheet_prefix}-Closed",
+            f"{product.sheet_prefix}{active_texts.sheets.closed_suffix}",
             product.summary_closed,
-            "Дата закрытия",
+            active_texts.summary.closed_date_column,
             styles,
+            active_texts,
         )
     wb.save(path)

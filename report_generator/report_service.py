@@ -28,23 +28,23 @@ from report_generator.models import (
     SummaryItem,
     SupportStatus,
 )
-from report_generator.product_config import DEFAULT_SUPPORT_NOTE, ProductConfig
+from report_generator.product_config import ProductConfig
+from report_generator.report_rules import ReportRules, get_report_rules
 
 logger = logging.getLogger(__name__)
 
-MAX_RELEASE_NOTES = 6
-FALLBACK_RELEASE_NOTE = "Плановый выпуск исправлений и обновлений безопасности."
-DEFAULT_ADVISORY_TITLE = "Бюллетень безопасности"
-DEFAULT_MILESTONE = "В работе / Без вехи"
-SUPPORTED_STATUS = "На поддержке"
-EOL_STATUS = "Не поддерживается"
-NO_DATA_STATUS = "Нет данных"
-SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+_DEFAULT_RULES = get_report_rules()
+MAX_RELEASE_NOTES = _DEFAULT_RULES.releases.max_notes
+FALLBACK_RELEASE_NOTE = _DEFAULT_RULES.releases.fallback_note
+DEFAULT_ADVISORY_TITLE = _DEFAULT_RULES.issues.default_advisory_title
+DEFAULT_MILESTONE = _DEFAULT_RULES.issues.default_milestone
+SUPPORTED_STATUS = _DEFAULT_RULES.support.supported_status
+EOL_STATUS = _DEFAULT_RULES.support.eol_status
+NO_DATA_STATUS = _DEFAULT_RULES.support.no_data_status
+SEVERITY_RANK = dict(_DEFAULT_RULES.severity.ranks)
 SEVERITY_LABELS = {
-    "critical": ("CRITICAL / КРИТИЧЕСКИЙ", "badge-high"),
-    "high": ("HIGH / ВЫСОКИЙ", "badge-high"),
-    "medium": ("MEDIUM / СРЕДНИЙ", "badge-medium"),
-    "low": ("LOW / НИЗКИЙ", "badge-low"),
+    key: (label.text, label.badge)
+    for key, label in _DEFAULT_RULES.severity.labels.items()
 }
 
 
@@ -188,46 +188,72 @@ def sanitize_url(url: str) -> str:
     return ""
 
 
-def detect_type_and_severity(labels: Sequence[str]) -> tuple[str, str]:
+def _contains_keyword(names: Sequence[str], keywords: Sequence[str]) -> bool:
+    """Проверяет вхождение хотя бы одного ключевого слова в labels.
+
+    Args:
+        names: Имена labels в нижнем регистре.
+        keywords: Ключевые слова в нижнем регистре.
+
+    Returns:
+        ``True``, если найдено хотя бы одно вхождение.
+    """
+    return any(keyword in name for keyword in keywords for name in names)
+
+
+def detect_type_and_severity(
+    labels: Sequence[str],
+    *,
+    rules: ReportRules | None = None,
+) -> tuple[str, str]:
     """Определяет тип и критичность issue по именам labels.
 
     Args:
         labels: Имена labels GitHub issue.
+        rules: Бизнес-правила; по умолчанию загружаются из YAML.
 
     Returns:
         Пару «тип записи, критичность».
     """
+    active_rules = rules or get_report_rules()
+    issue_rules = active_rules.issues
     names = [label.lower() for label in labels]
-    item_type = "Bug"
-    if any("security" in n or "cve" in n or "vulnerability" in n for n in names):
-        item_type = "Security / CVE"
-    elif any("enhancement" in n or "feature" in n for n in names):
-        item_type = "Enhancement"
+    item_type = issue_rules.default_type
+    if _contains_keyword(names, issue_rules.security_type_keywords):
+        item_type = issue_rules.security_type
+    elif _contains_keyword(names, issue_rules.enhancement_type_keywords):
+        item_type = issue_rules.enhancement_type
 
-    severity = "Medium"
-    if any("critical" in n or "sevr:1" in n or "p0" in n for n in names):
-        severity = "Critical"
-    elif any("high" in n or "sevr:2" in n or "p1" in n for n in names):
-        severity = "High"
-    elif any("low" in n or "sevr:4" in n or "p3" in n for n in names):
-        severity = "Low"
+    severity = issue_rules.default_severity
+    if _contains_keyword(names, issue_rules.critical_severity_keywords):
+        severity = issue_rules.critical_severity
+    elif _contains_keyword(names, issue_rules.high_severity_keywords):
+        severity = issue_rules.high_severity
+    elif _contains_keyword(names, issue_rules.low_severity_keywords):
+        severity = issue_rules.low_severity
     return item_type, severity
 
 
-def extract_release_notes(body: str) -> list[str]:
+def extract_release_notes(
+    body: str,
+    *,
+    rules: ReportRules | None = None,
+) -> list[str]:
     """Извлекает маркированные пункты changelog из тела релиза.
 
     Args:
         body: Текст описания релиза.
+        rules: Бизнес-правила; по умолчанию загружаются из YAML.
 
     Returns:
         Список пунктов changelog без маркеров, не более лимита.
     """
+    active_rules = rules or get_report_rules()
     return [
         line.strip("-* ").strip()
         for line in body.splitlines()
         if line.strip().startswith(("-", "*"))
-    ][:MAX_RELEASE_NOTES]
+    ][: active_rules.releases.max_notes]
 
 
 def finalize_items(items: Sequence[IssueItem], limit: int) -> list[IssueItem]:
@@ -326,23 +352,30 @@ def build_summary_items(
 def build_support_matrix(
     versions: Sequence[str],
     latest_version: str,
-    support_note: str = DEFAULT_SUPPORT_NOTE,
+    support_note: str | None = None,
     *,
     latest_release_date: str = "",
     line: str = "",
+    rules: ReportRules | None = None,
 ) -> list[SupportStatus]:
     """Строит матрицу статуса поддержки версий линии.
 
     Args:
         versions: Используемые минорные версии.
         latest_version: Последняя известная версия линии.
-        support_note: Текст политики поддержки.
+        support_note: Текст политики поддержки; ``None`` использует значение из правил.
         latest_release_date: Дата релиза последней версии в формате YYYY-MM-DD.
         line: Идентификатор линии для подписи в примечаниях.
+        rules: Бизнес-правила; по умолчанию загружаются из YAML.
 
     Returns:
         Список строк матрицы поддержки.
     """
+    active_rules = rules or get_report_rules()
+    support_rules = active_rules.support
+    note_text = (
+        support_rules.default_support_note if support_note is None else support_note
+    )
     matrix: list[SupportStatus] = []
     latest_label = (
         f"{latest_version} ({latest_release_date})"
@@ -354,74 +387,103 @@ def build_support_matrix(
         latest = latest_version
         latest_minor = ".".join(latest.split(".")[:2]) if latest else ""
         if not latest:
-            status = NO_DATA_STATUS
+            status = support_rules.no_data_status
             badge_cls = "badge-eol"
-            note = f"Не удалось определить актуальный релиз серии {series}.x."
+            note = support_rules.missing_latest_note.format(series=series)
         elif version == latest_minor:
-            status = SUPPORTED_STATUS
+            status = support_rules.supported_status
             badge_cls = "badge-ok"
-            note = f"Актуальная минорная ветка серии {series}.x (текущий релиз — {latest_label})."
-            if support_note:
-                note = f"{note} {support_note}"
-        else:
-            status = EOL_STATUS
-            badge_cls = "badge-eol"
-            note = (
-                "Устаревший минорный релиз. В Upstream бэкпорты не выпускаются; "
-                f"требуется обновление до {latest}."
+            note = support_rules.supported_note.format(
+                series=series,
+                latest=latest_label,
             )
+            if note_text:
+                note = f"{note} {note_text}"
+        else:
+            status = support_rules.eol_status
+            badge_cls = "badge-eol"
+            note = support_rules.eol_note.format(latest=latest)
         matrix.append(SupportStatus(version=version, status=status, badge_cls=badge_cls, note=note))
     return matrix
 
 
-def resolve_max_severity(items: Sequence[IssueItem]) -> tuple[str, str]:
+def resolve_max_severity(
+    items: Sequence[IssueItem],
+    *,
+    rules: ReportRules | None = None,
+) -> tuple[str, str]:
     """Определяет максимальную критичность среди записей.
 
     Args:
         items: Записи issues/advisories.
+        rules: Бизнес-правила; по умолчанию загружаются из YAML.
 
     Returns:
         Пару «подпись критичности, CSS-класс бейджа».
     """
+    active_rules = rules or get_report_rules()
+    severity_rules = active_rules.severity
     if not items:
-        return "НЕТ ДАННЫХ", "badge-eol"
-    best = "low"
+        return severity_rules.no_data_label, severity_rules.no_data_badge
+    default_key = severity_rules.default_key
+    best = min(severity_rules.ranks, key=lambda key: severity_rules.ranks[key])
+    best_rank = severity_rules.ranks[best]
     for item in items:
-        key = (item.severity or "medium").lower()
-        if SEVERITY_RANK.get(key, 2) > SEVERITY_RANK[best]:
+        key = (item.severity or default_key).lower()
+        rank = severity_rules.ranks.get(key)
+        if rank is not None and rank > best_rank:
             best = key
-    return SEVERITY_LABELS[best]
+            best_rank = rank
+    label = severity_rules.labels.get(best) or severity_rules.labels[default_key]
+    return label.text, label.badge
 
 
-def describe_vulnerabilities(vulnerabilities: Sequence[RawVulnerability]) -> str:
+def describe_vulnerabilities(
+    vulnerabilities: Sequence[RawVulnerability],
+    *,
+    rules: ReportRules | None = None,
+) -> str:
     """Формирует читаемое описание всех уязвимостей advisory.
 
     Args:
         vulnerabilities: Список уязвимостей advisory.
+        rules: Бизнес-правила; по умолчанию загружаются из YAML.
 
     Returns:
         Строка с диапазонами и исправленными версиями.
     """
+    active_rules = rules or get_report_rules()
+    issue_rules = active_rules.issues
     if not vulnerabilities:
-        return "см. бюллетень (патч ожидается)"
+        return issue_rules.no_vulnerabilities_note
     parts: list[str] = []
     for vulnerability in vulnerabilities:
-        text = vulnerability.vulnerable_range or "см. бюллетень"
+        text = vulnerability.vulnerable_range or issue_rules.vulnerability_range_fallback
         if vulnerability.first_patched_version:
-            text = f"{text} (фикс: {vulnerability.first_patched_version})"
+            text = issue_rules.vulnerability_patched_template.format(
+                range=text,
+                version=vulnerability.first_patched_version,
+            )
         else:
-            text = f"{text} (патч ожидается)"
+            text = issue_rules.vulnerability_pending_template.format(range=text)
         parts.append(text)
     return "; ".join(parts)
 
 
-def localize_report(products: Sequence[ProductReport], translator: TranslatorProtocol) -> None:
+def localize_report(
+    products: Sequence[ProductReport],
+    translator: TranslatorProtocol,
+    *,
+    rules: ReportRules | None = None,
+) -> None:
     """Переводит релизы и записи всех продуктов на месте.
 
     Args:
         products: Отчёты продуктов, модифицируемые in-place.
         translator: Переводчик текстов.
+        rules: Бизнес-правила; по умолчанию загружаются из YAML.
     """
+    active_rules = rules or get_report_rules()
     releases = [
         release
         for product in products
@@ -447,7 +509,7 @@ def localize_report(products: Sequence[ProductReport], translator: TranslatorPro
         if release.notes:
             release.notes = [mapping.get(note, note) for note in release.notes]
         else:
-            release.notes = [FALLBACK_RELEASE_NOTE]
+            release.notes = [active_rules.releases.fallback_note]
     for items in item_lists:
         for item in items:
             item.title = mapping.get(item.title, item.title)
@@ -578,6 +640,7 @@ class ReportService:
         _products: Конфигурации продуктов.
         _client: Клиент GitHub API.
         _translator: Переводчик текстов.
+        _rules: Бизнес-правила и текстовые шаблоны отчёта.
     """
 
     def __init__(
@@ -586,6 +649,7 @@ class ReportService:
         products: Sequence[ProductConfig],
         client: GitHubClientProtocol,
         translator: TranslatorProtocol,
+        rules: ReportRules | None = None,
     ) -> None:
         """Инициализирует сервис сбора отчёта.
 
@@ -594,11 +658,13 @@ class ReportService:
             products: Конфигурации продуктов.
             client: Клиент GitHub API.
             translator: Переводчик текстов.
+            rules: Бизнес-правила; по умолчанию загружаются из YAML.
         """
         self._settings = settings
         self._products = tuple(products)
         self._client = client
         self._translator = translator
+        self._rules = rules or get_report_rules()
 
     def collect(self) -> ReportData:
         """Выполняет полный цикл сбора, классификации и локализации данных.
@@ -616,7 +682,7 @@ class ReportService:
             self._build_product_report(product, snapshots)
             for product in self._products
         ]
-        localize_report(product_reports, self._translator)
+        localize_report(product_reports, self._translator, rules=self._rules)
         return ReportData(products=product_reports)
 
     def _build_product_report(
@@ -672,6 +738,7 @@ class ReportService:
                 line_config.support_note,
                 latest_release_date=report.latest_release_date,
                 line=line_config.line,
+                rules=self._rules,
             )
 
         open_by_line: dict[str, list[IssueItem]] = {line: [] for line in line_reports}
@@ -766,7 +833,7 @@ class ReportService:
                     version=raw.tag,
                     date=raw.published_at[:10],
                     url=sanitize_url(raw.html_url),
-                    notes=extract_release_notes(raw.body),
+                    notes=extract_release_notes(raw.body, rules=self._rules),
                     product_key=product.key,
                     line=line,
                 )
@@ -821,8 +888,8 @@ class ReportService:
                 else:
                     open_by_line[line].append(item)
 
-    @staticmethod
     def _advisory_to_item(
+        self,
         product: ProductConfig,
         repo: str,
         raw: RawAdvisory,
@@ -844,11 +911,11 @@ class ReportService:
         return IssueItem(
             id=raw.cve_id,
             component=repo.split("/")[1],
-            type="Security / CVE",
+            type=self._rules.issues.security_type,
             severity=raw.severity.capitalize(),
             date=raw.published_at[:10],
-            versions=describe_vulnerabilities(raw.vulnerabilities),
-            title=raw.summary or DEFAULT_ADVISORY_TITLE,
+            versions=describe_vulnerabilities(raw.vulnerabilities, rules=self._rules),
+            title=raw.summary or self._rules.issues.default_advisory_title,
             url=url,
             product_key=product.key,
             lines=lines,
@@ -898,8 +965,8 @@ class ReportService:
             for line in lines:
                 items_by_line[line].append(item)
 
-    @staticmethod
     def _issue_to_item(
+        self,
         product: ProductConfig,
         repo: str,
         raw: RawIssue,
@@ -920,14 +987,14 @@ class ReportService:
         Returns:
             Запись issue для отчёта.
         """
-        item_type, severity = detect_type_and_severity(raw.labels)
+        item_type, severity = detect_type_and_severity(raw.labels, rules=self._rules)
         return IssueItem(
             id=f"#{raw.number}",
             component=repo.split("/")[1],
             type=item_type,
             severity=severity,
             date=target_date[:10],
-            versions=raw.milestone or DEFAULT_MILESTONE,
+            versions=raw.milestone or self._rules.issues.default_milestone,
             title=raw.title,
             url=url,
             product_key=product.key,

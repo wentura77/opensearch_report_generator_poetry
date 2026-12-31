@@ -1,0 +1,51 @@
+excel:
+  sheets:
+    overview: "Overview"
+    releases: "Releases"
+    open_suffix: "-Open"
+    closed_suffix: "-Closed"
+  banner_suffix: "Self-Hosted / Upstream"
+  line_suffix: ".x"
+  other_line: "Other"
+  empty_value: "—"
+  overview:
+    title: "1. Сводка по продуктам и линиям версий"
+    headers:
+      - "Продукт"
+      - "Линия"
+      - "Последняя версия"
+      - "Открыто"
+      - "Закрыто"
+      - "Макс. критичность"
+    period_label: "Отчетный период"
+  support:
+    title: "2. Статус поддержки релизов (Upstream Maintenance Policy)"
+    headers:
+      - "Продукт"
+      - "Линия"
+      - "Версия"
+      - "Статус поддержки"
+      - "Примечание и целевой путь обновления"
+  releases:
+    headers:
+      - "Продукт"
+      - "Линия"
+      - "Компонент"
+      - "Версия"
+      - "Дата выхода"
+      - "Ключевые изменения"
+      - "Ссылка на релиз"
+    empty_note: "В данном периоде новых релизов не выходило"
+  summary:
+    headers_before_date:
+      - "Линия"
+      - "ID / CVE"
+      - "Компонент"
+      - "Тип"
+      - "Критичность"
+    headers_after_date:
+      - "Затронутые / Целевые версии"
+      - "Описание проблемы / исправления"
+      - "Ссылка на источник"
+    open_date_column: "Дата создания"
+    closed_date_column: "Дата закрытия"

@@ -7,18 +7,33 @@ from pathlib import Path
 
 import yaml
 
-from config import Settings
+from config import Settings, get_default_settings, resolve_project_path
 from report_generator.errors import ConfigError
 from report_generator.product_config import (
     GROUP_KEY_PATTERN,
     PRODUCT_KEY_PATTERN,
-    PROJECT_ROOT,
     ProductConfig,
 )
 
 REPORT_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-DEFAULT_REPORTS_DIR = PROJECT_ROOT / "config" / "reports"
-DEFAULT_PRODUCTS_DIR = "products.d"
+
+
+def _default_reports_dir() -> Path:
+    """Возвращает каталог presets из настроек по умолчанию.
+
+    Returns:
+        Абсолютный путь к каталогу presets.
+    """
+    return resolve_project_path(get_default_settings().reports_dir)
+
+
+def _default_products_dir() -> str:
+    """Возвращает путь к каталогу продуктов из настроек по умолчанию.
+
+    Returns:
+        Относительный или абсолютный путь к продуктам.
+    """
+    return get_default_settings().products_file
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +149,8 @@ def parse_report_preset(
     data: object,
     name: str = "<preset>",
     source: str = "preset",
+    *,
+    default_products_dir: str | None = None,
 ) -> ReportPreset:
     """Разбирает и валидирует структуру preset отчёта.
 
@@ -141,6 +158,7 @@ def parse_report_preset(
         data: Разобранное содержимое YAML.
         name: Имя preset.
         source: Подпись источника для сообщений об ошибках.
+        default_products_dir: Каталог продуктов, если он не задан в preset.
 
     Returns:
         Провалидированный preset.
@@ -154,7 +172,10 @@ def parse_report_preset(
     errors: list[str] = []
     title = _optional_text(raw, "title", source, errors)
     output_dir = _optional_text(raw, "output_dir", source, errors)
-    products_dir = _optional_text(raw, "products_dir", source, errors) or DEFAULT_PRODUCTS_DIR
+    fallback_products_dir = default_products_dir or _default_products_dir()
+    products_dir = (
+        _optional_text(raw, "products_dir", source, errors) or fallback_products_dir
+    )
     product_keys = _string_list(
         raw,
         "products",
@@ -175,12 +196,18 @@ def parse_report_preset(
     )
 
 
-def load_report_preset(name: str, reports_dir: Path | None = None) -> ReportPreset:
+def load_report_preset(
+    name: str,
+    reports_dir: Path | None = None,
+    *,
+    default_products_dir: str | None = None,
+) -> ReportPreset:
     """Загружает preset отчёта из ``config/reports/<name>.yaml``.
 
     Args:
         name: Имя preset без расширения.
-        reports_dir: Каталог preset; по умолчанию ``config/reports`` в корне проекта.
+        reports_dir: Каталог preset; по умолчанию из настроек.
+        default_products_dir: Каталог продуктов, если он не задан в preset.
 
     Returns:
         Провалидированный preset.
@@ -193,19 +220,29 @@ def load_report_preset(name: str, reports_dir: Path | None = None) -> ReportPres
         raise ConfigError(
             f"Некорректное имя отчёта '{name}': допустимы латиница, цифры, '_' и '-'"
         )
-    directory = reports_dir or DEFAULT_REPORTS_DIR
+    directory = reports_dir or _default_reports_dir()
     path = directory / f"{normalized}.yaml"
     if not path.exists():
         raise ConfigError(f"Не найден preset отчёта {path}")
     data = _load_yaml(path)
-    return parse_report_preset(data, name=normalized, source=f"preset '{normalized}'")
+    return parse_report_preset(
+        data,
+        name=normalized,
+        source=f"preset '{normalized}'",
+        default_products_dir=default_products_dir,
+    )
 
 
-def load_report_presets(reports_dir: Path | None = None) -> tuple[ReportPreset, ...]:
+def load_report_presets(
+    reports_dir: Path | None = None,
+    *,
+    default_products_dir: str | None = None,
+) -> tuple[ReportPreset, ...]:
     """Загружает все presets отчётов из каталога в алфавитном порядке.
 
     Args:
-        reports_dir: Каталог preset; по умолчанию ``config/reports`` в корне проекта.
+        reports_dir: Каталог preset; по умолчанию из настроек.
+        default_products_dir: Каталог продуктов, если он не задан в preset.
 
     Returns:
         Кортеж провалидированных preset в порядке имён файлов.
@@ -213,7 +250,7 @@ def load_report_presets(reports_dir: Path | None = None) -> tuple[ReportPreset, 
     Raises:
         ConfigError: Если каталог отсутствует или содержит некорректный preset.
     """
-    directory = reports_dir or DEFAULT_REPORTS_DIR
+    directory = reports_dir or _default_reports_dir()
     if not directory.is_dir():
         raise ConfigError(f"Не найден каталог presets отчётов {directory}")
     paths = sorted(
@@ -225,7 +262,11 @@ def load_report_presets(reports_dir: Path | None = None) -> tuple[ReportPreset, 
         key=lambda path: path.stem,
     )
     return tuple(
-        load_report_preset(path.stem, reports_dir=directory)
+        load_report_preset(
+            path.stem,
+            reports_dir=directory,
+            default_products_dir=default_products_dir,
+        )
         for path in paths
     )
 

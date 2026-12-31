@@ -7,7 +7,13 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
-from config import Settings, apply_period_overrides, load_settings, validate_settings
+from config import (
+    Settings,
+    apply_period_overrides,
+    load_settings,
+    resolve_project_path,
+    validate_settings,
+)
 from report_generator.errors import ReportError
 from report_generator.excel_exporter import export_excel
 from report_generator.github_client import GitHubClient
@@ -226,24 +232,46 @@ def run(settings: Settings, products: tuple[ProductConfig, ...]) -> None:
         ", ".join(product.title for product in products),
     )
 
-    client = GitHubClient(settings.github_token, timeout=settings.request_timeout)
+    client = GitHubClient(
+        settings.github_token,
+        timeout=settings.request_timeout,
+        base_url=settings.github_base_url,
+        per_page=settings.github_per_page,
+        max_pages=settings.github_max_pages,
+        releases_per_page=settings.github_releases_per_page,
+        releases_max_pages=settings.github_releases_max_pages,
+        rate_limit_max_wait=settings.github_rate_limit_max_wait,
+        rate_limit_warn_threshold=settings.github_rate_limit_warn_threshold,
+        retry_total=settings.github_retry_total,
+        retry_backoff_factor=settings.github_retry_backoff_factor,
+        retry_statuses=settings.github_retry_statuses,
+    )
     translator = Translator(
         enabled=settings.enable_auto_translate,
         request_delay=settings.translate_request_delay,
         workers=settings.translate_workers,
+        source_language=settings.translate_source_language,
+        target_language=settings.translate_target_language,
+        max_text_length=settings.translate_max_text_length,
+        cache_max_entries=settings.translate_cache_max_entries,
+        max_retries=settings.translate_max_retries,
+        retry_backoff_base=settings.translate_retry_backoff_base,
+        retry_backoff_max=settings.translate_retry_backoff_max,
     )
     logger.info("1. Сбор данных из GitHub API и перевод...")
     data = ReportService(settings, products, client, translator).collect()
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    xlsx_file = output_dir / f"Product_Report_{timestamp}.xlsx"
-    html_file = output_dir / f"Product_Report_{timestamp}.html"
-    pdf_file = output_dir / f"Product_Report_{timestamp}.pdf"
+    timestamp = datetime.now().strftime(settings.timestamp_format)
+    base_name = settings.output_filename_template.format(timestamp=timestamp)
+    xlsx_file = output_dir / f"{base_name}.xlsx"
+    html_file = output_dir / f"{base_name}.html"
+    pdf_file = output_dir / f"{base_name}.pdf"
 
     logger.info("2. Генерация многопродуктового Excel (.xlsx)...")
     export_excel(xlsx_file, data, settings)
     logger.info("3. Генерация PDF через Jinja2 + WeasyPrint...")
-    export_pdf(html_file, pdf_file, data, settings, templates_dir=BASE_DIR / "templates")
+    templates_dir = resolve_project_path(settings.templates_dir)
+    export_pdf(html_file, pdf_file, data, settings, templates_dir=templates_dir)
 
     logger.info("Готово! Сформированы файлы:")
     logger.info(" - Excel:             %s", xlsx_file)
@@ -285,7 +313,15 @@ def _load_report_products(
     Returns:
         Итоговые настройки и выбранные продукты.
     """
-    preset = load_report_preset(preset_name) if preset_name else None
+    preset = (
+        load_report_preset(
+            preset_name,
+            reports_dir=resolve_project_path(settings.reports_dir),
+            default_products_dir=settings.products_file,
+        )
+        if preset_name
+        else None
+    )
     if preset is not None:
         settings = apply_report_preset(settings, preset)
     settings = apply_cli_arguments(settings, arguments)

@@ -155,8 +155,10 @@ def render_report_html(
         loader=FileSystemLoader(str(templates_dir)),
         autoescape=select_autoescape(["html", "xml"]),
     )
-    template = env.get_template("report_template.html")
-    generated_at = generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    template = env.get_template(settings.template_name)
+    generated_at = generated_at or datetime.now(timezone.utc).strftime(
+        settings.generated_at_format
+    )
     return template.render(
         report_title=settings.report_title,
         period=settings.report_period_label,

@@ -1,5 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -59,27 +60,35 @@ def test_run_creates_outputs_and_calls_exporters(
     class FakeClient:
         """Заглушка клиента GitHub для проверки внедрения зависимостей."""
 
-        def __init__(self, token: str, timeout: int) -> None:
+        def __init__(self, token: str, timeout: int, **options: object) -> None:
             """Фиксирует параметры инициализации клиента.
 
             Args:
                 token: Токен GitHub.
                 timeout: Таймаут запроса в секундах.
+                options: Дополнительные параметры GitHub API.
             """
-            events.append(("client", token, timeout))
+            events.append(("client", token, timeout, options))
 
     class FakeTranslator:
         """Заглушка переводчика для проверки внедрения зависимостей."""
 
-        def __init__(self, enabled: bool, request_delay: float, workers: int) -> None:
+        def __init__(
+            self,
+            enabled: bool,
+            request_delay: float,
+            workers: int,
+            **options: object,
+        ) -> None:
             """Фиксирует параметры инициализации переводчика.
 
             Args:
                 enabled: Флаг включения перевода.
                 request_delay: Пауза между запросами.
                 workers: Число потоков перевода.
+                options: Дополнительные параметры переводчика.
             """
-            events.append(("translator", enabled, request_delay, workers))
+            events.append(("translator", enabled, request_delay, workers, options))
 
     class FakeService:
         """Заглушка сервиса отчёта для проверки внедрения зависимостей."""
@@ -164,8 +173,12 @@ def test_run_creates_outputs_and_calls_exporters(
     assert len(list(output_dir.glob("*.xlsx"))) == 1
     assert len(list(output_dir.glob("*.html"))) == 1
     assert len(list(output_dir.glob("*.pdf"))) == 1
-    assert events[0] == ("client", "", 15)
+    assert events[0][:3] == ("client", "", 15)
+    client_options = cast(dict[str, object], events[0][3])
+    assert client_options["base_url"] == "https://api.github.com"
     assert events[1][0] == "translator"
+    translator_options = cast(dict[str, object], events[1][4])
+    assert translator_options["source_language"] == "en"
     assert events[2] == ("service", True, True, True)
     assert events[3][0] == "excel"
     assert events[4][0] == "pdf"

@@ -12,6 +12,7 @@ import yaml
 
 from config import Settings
 from report_generator.errors import ConfigError
+from report_generator.report_rules import get_report_rules
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PRODUCT_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -22,7 +23,7 @@ LINE_PATTERN = re.compile(r"^\d+(?:\.\d+)?$")
 INVALID_SHEET_CHARS = re.compile(r"[\[\]:*?/\\]")
 YAML_SUFFIXES = {".yaml", ".yml"}
 MAX_SHEET_TITLE_LENGTH = 31
-DEFAULT_SUPPORT_NOTE = "Получает все актуальные патчи."
+DEFAULT_SUPPORT_NOTE = get_report_rules().support.default_support_note
 
 
 @dataclass(frozen=True, slots=True)

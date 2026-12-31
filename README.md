@@ -12,6 +12,18 @@
    - `<Prefix>-Open` / `<Prefix>-Closed` — сводные открытые и закрытые issues/advisories по продукту. В колонке `Линия` указывается линия версий (`2`, `3`, `3.5`, `3.6`, `3.5, 3.6` для backport-записей или `Other` для неопределённых); записи дедуплицируются.
 2. **PDF-бюллетень (`.pdf`)** с корпоративной вёрсткой A4 через Jinja2 и WeasyPrint: Overview, релизы, затем для каждого продукта матрица поддержки по линиям версий и сводные таблицы Open/Closed с колонкой `Линия`.
 
+## Конфигурационные файлы
+
+Основные настройки хранятся в YAML-файлах в каталоге `config/`, а не в `.env`:
+
+- `config/settings.yaml` — значения по умолчанию для периода отчёта, путей, названий выходных файлов, параметров GitHub API и переводчика;
+- `config/report_rules.yaml` — бизнес-правила и текстовые шаблоны: статусы поддержки, примечания к версиям, лимит changelog, типы и критичность issues, подписи критичности, шаблоны описания уязвимостей;
+- `config/report_style.yaml` — оформление Excel: шрифты, цвета заливок и границ, высоты строк, ширины колонок;
+- `config/report_texts.yaml` — имена листов Excel, заголовки таблиц и подписи (`Other`, пустые значения, названия колонок Open/Closed);
+- `templates/report_template.html` — HTML-шаблон PDF.
+
+В `.env` достаточно указать `GITHUB_TOKEN`. Остальные переменные окружения из раздела «Установка и запуск» поддерживаются как необязательные переопределения значений из `config/settings.yaml` для обратной совместимости. Новые параметры путей, стилей, текстов и правил задаются в YAML-файлах.
+
 ## Каталог продуктов
 
 Продукты описываются в каталоге `products.d/`:
@@ -188,26 +200,16 @@ poetry run python generate_report.py \
    ```
    *(Для Linux/Ubuntu также требуются системные библиотеки для WeasyPrint: `sudo apt-get install -y libpango-1.0-0 libpangocairo-1.0-0 fonts-dejavu`).*
 
-2. Создайте `.env` на основе примера и заполните параметры:
+2. При необходимости создайте `.env` и укажите только токен:
    ```bash
    cp .env.example .env
    ```
-   Основные переменные:
-   - `GITHUB_TOKEN` — токен GitHub (рекомендуется для увеличения лимита API до 5000 запросов/час);
-   - `AUTO_PREVIOUS_MONTH` — `true` для автоматического выбора прошлого календарного месяца;
-   - `START_DATE`, `END_DATE`, `REPORT_PERIOD_LABEL` — ручной период отчёта (когда `AUTO_PREVIOUS_MONTH=false`);
-   - `REPORT_TITLE` — заголовок отчёта в Excel/PDF;
-   - `PRODUCTS_FILE` — путь к каталогу продуктов или отдельному YAML-файлу продукта (по умолчанию `products.d`);
-   - `REPORT_PRESET` — имя preset из `config/reports` (альтернатива `--report`);
-   - `ENABLE_AUTO_TRANSLATE` — автоперевод на русский (`true`/`false`);
-   - `TRANSLATE_REQUEST_DELAY` — пауза между запросами перевода в секундах (по умолчанию `0.3`);
-   - `OUTPUT_DIR` — каталог для результатов;
-   - `MAX_ISSUES_PER_TAB` — максимальное число записей в сводной таблице Open/Closed продукта (по умолчанию 25);
-   - `MAX_WORKERS` — параллельность HTTP-запросов (по умолчанию 8);
-   - `TRANSLATE_WORKERS` — потоки перевода (по умолчанию 4);
-   - `REQUEST_TIMEOUT` — таймаут запросов к GitHub API в секундах (по умолчанию 15).
+   ```env
+   GITHUB_TOKEN=...
+   ```
+   `GITHUB_TOKEN` рекомендуется для увеличения лимита GitHub API до 5000 запросов/час. Остальные настройки по умолчанию находятся в `config/settings.yaml` и других YAML-файлах из раздела «Конфигурационные файлы».
 
-   Если `.env` отсутствует или переменная не задана, используются значения по умолчанию. Переменные окружения, заданные в системе, имеют приоритет над `.env`.
+   Для обратной совместимости сохраняется переопределение через окружение переменных `AUTO_PREVIOUS_MONTH`, `START_DATE`, `END_DATE`, `REPORT_PERIOD_LABEL`, `REPORT_TITLE`, `PRODUCTS_FILE`, `REPORT_PRESET`, `ENABLE_AUTO_TRANSLATE`, `TRANSLATE_REQUEST_DELAY`, `OUTPUT_DIR`, `MAX_ISSUES_PER_TAB`, `MAX_WORKERS`, `TRANSLATE_WORKERS`, `REQUEST_TIMEOUT`. Переменные окружения имеют приоритет над YAML и `.env`.
 
 3. Запустите генерацию отчёта:
    ```bash
@@ -217,7 +219,11 @@ poetry run python generate_report.py \
 ## Структура проекта
 
 - `generate_report.py` — точка входа (`report_generator.cli.main`).
-- `config.py` — загрузка `.env`/окружения в `Settings` и валидация глобальных настроек.
+- `config.py` — загрузка `config/settings.yaml` с необязательными переопределениями из `.env`/окружения в `Settings` и валидация глобальных настроек.
+- `config/settings.yaml` — значения по умолчанию запуска, путей, GitHub API и переводчика.
+- `config/report_rules.yaml` — бизнес-правила и текстовые шаблоны отчёта.
+- `config/report_style.yaml` — стили и ширины Excel.
+- `config/report_texts.yaml` — имена листов, заголовки и подписи Excel.
 - `products.d/` — каталог продуктов: один YAML-файл на продукт.
 - `config/reports/` — presets отчётов (`default.yaml`, `etcd.yaml`, `infrastructure.yaml`, `opensearch.yaml`, `redis.yaml`, `scylla.yaml`, `arangodb.yaml`).
 - `report_generator/product_config.py` — загрузка и валидация каталога или файла продукта.
@@ -227,6 +233,10 @@ poetry run python generate_report.py \
 - `report_generator/github_client.py` — клиент GitHub API (пагинация, ретраи, rate limit).
 - `report_generator/translator.py` — потокобезопасный переводчик с кэшем и троттлингом.
 - `report_generator/report_service.py` — кэширующий сбор данных по репозиториям и формирование многопродуктового отчёта.
+- `report_generator/report_rules.py` — типизированная загрузка `config/report_rules.yaml`.
+- `report_generator/report_style.py` — типизированная загрузка `config/report_style.yaml`.
+- `report_generator/report_texts.py` — типизированная загрузка `config/report_texts.yaml`.
+- `report_generator/yaml_config.py` — общие помощники загрузки и валидации YAML.
 - `report_generator/excel_exporter.py`, `pdf_exporter.py` — экспорт в Excel/PDF.
 - `report_generator/errors.py` — иерархия доменных ошибок.
 - `templates/report_template.html` — HTML-шаблон PDF.

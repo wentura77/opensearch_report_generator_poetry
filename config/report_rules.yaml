@@ -1,0 +1,57 @@
+support:
+  supported_status: "На поддержке"
+  eol_status: "Не поддерживается"
+  no_data_status: "Нет данных"
+  default_support_note: "Получает все актуальные патчи."
+  missing_latest_note: "Не удалось определить актуальный релиз серии {series}.x."
+  supported_note: "Актуальная минорная ветка серии {series}.x (текущий релиз — {latest})."
+  eol_note: "Устаревший минорный релиз. В Upstream бэкпорты не выпускаются; требуется обновление до {latest}."
+
+releases:
+  max_notes: 6
+  fallback_note: "Плановый выпуск исправлений и обновлений безопасности."
+
+issues:
+  default_advisory_title: "Бюллетень безопасности"
+  default_milestone: "В работе / Без вехи"
+  default_type: "Bug"
+  security_type: "Security / CVE"
+  enhancement_type: "Enhancement"
+  default_severity: "Medium"
+  critical_severity: "Critical"
+  high_severity: "High"
+  low_severity: "Low"
+  type_keywords:
+    security: ["security", "cve", "vulnerability"]
+    enhancement: ["enhancement", "feature"]
+  severity_keywords:
+    critical: ["critical", "sevr:1", "p0"]
+    high: ["high", "sevr:2", "p1"]
+    low: ["low", "sevr:4", "p3"]
+  no_vulnerabilities_note: "см. бюллетень (патч ожидается)"
+  vulnerability_range_fallback: "см. бюллетень"
+  vulnerability_patched_template: "{range} (фикс: {version})"
+  vulnerability_pending_template: "{range} (патч ожидается)"
+
+severity:
+  no_data_label: "НЕТ ДАННЫХ"
+  no_data_badge: "badge-eol"
+  default_key: "medium"
+  ranks:
+    low: 1
+    medium: 2
+    high: 3
+    critical: 4
+  labels:
+    critical:
+      text: "CRITICAL / КРИТИЧЕСКИЙ"
+      badge: "badge-high"
+    high:
+      text: "HIGH / ВЫСОКИЙ"
+      badge: "badge-high"
+    medium:
+      text: "MEDIUM / СРЕДНИЙ"
+      badge: "badge-medium"
+    low:
+      text: "LOW / НИЗКИЙ"
+      badge: "badge-low"

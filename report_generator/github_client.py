@@ -3,7 +3,7 @@
 import logging
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import cast
 
@@ -11,15 +11,12 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from config import get_default_settings
 from report_generator.errors import GitHubApiError
 from report_generator.models import RawAdvisory, RawIssue, RawRelease, RawVulnerability
+from report_generator.report_rules import get_report_rules
 
 logger = logging.getLogger(__name__)
-
-GITHUB_API = "https://api.github.com"
-DEFAULT_PER_PAGE = 100
-DEFAULT_MAX_PAGES = 10
-RATE_LIMIT_MAX_WAIT_SECONDS = 60.0
 
 
 def _as_mapping(value: object) -> Mapping[str, object]:
@@ -138,6 +135,16 @@ class GitHubClient:
     Attributes:
         _token: Токен GitHub для заголовка Authorization.
         _timeout: Таймаут HTTP-запроса в секундах.
+        _base_url: Базовый URL GitHub API.
+        _per_page: Размер страницы обычных списочных запросов.
+        _max_pages: Максимум страниц обычных списочных запросов.
+        _releases_per_page: Размер страницы запроса релизов.
+        _releases_max_pages: Максимум страниц запроса релизов.
+        _rate_limit_max_wait: Максимальная пауза при rate limit.
+        _rate_limit_warn_threshold: Порог предупреждения о лимите.
+        _retry_total: Количество повторов HTTP-клиента.
+        _retry_backoff_factor: Множитель backoff повторов.
+        _retry_statuses: HTTP-статусы для повтора.
         _session_factory: Фабрика объектов ``requests.Session``.
         _sleep: Функция ожидания для пауз rate limit.
         _session_local: Thread-local хранилище HTTP-сессий.
@@ -148,9 +155,20 @@ class GitHubClient:
     def __init__(
         self,
         token: str,
-        timeout: int = 15,
+        timeout: int | None = None,
         session_factory: Callable[[], requests.Session] | None = None,
         sleep_func: Callable[[float], None] = time.sleep,
+        *,
+        base_url: str | None = None,
+        per_page: int | None = None,
+        max_pages: int | None = None,
+        releases_per_page: int | None = None,
+        releases_max_pages: int | None = None,
+        rate_limit_max_wait: float | None = None,
+        rate_limit_warn_threshold: int | None = None,
+        retry_total: int | None = None,
+        retry_backoff_factor: float | None = None,
+        retry_statuses: Sequence[int] | None = None,
     ) -> None:
         """Инициализирует клиент GitHub API.
 
@@ -159,9 +177,56 @@ class GitHubClient:
             timeout: Таймаут HTTP-запроса в секундах.
             session_factory: Фабрика HTTP-сессии для тестирования.
             sleep_func: Функция паузы для тестирования rate limit.
+            base_url: Базовый URL GitHub API.
+            per_page: Размер страницы обычных списочных запросов.
+            max_pages: Максимум страниц обычных списочных запросов.
+            releases_per_page: Размер страницы запроса релизов.
+            releases_max_pages: Максимум страниц запроса релизов.
+            rate_limit_max_wait: Максимальная пауза при rate limit в секундах.
+            rate_limit_warn_threshold: Порог остатка лимита для предупреждения.
+            retry_total: Количество повторов HTTP-клиента.
+            retry_backoff_factor: Множитель backoff HTTP-повторов.
+            retry_statuses: HTTP-статусы, при которых выполняется повтор.
         """
+        defaults = get_default_settings()
         self._token = token
-        self._timeout = timeout
+        self._timeout = defaults.request_timeout if timeout is None else timeout
+        self._base_url = (
+            defaults.github_base_url if base_url is None else base_url
+        ).rstrip("/")
+        self._per_page = defaults.github_per_page if per_page is None else per_page
+        self._max_pages = defaults.github_max_pages if max_pages is None else max_pages
+        self._releases_per_page = (
+            defaults.github_releases_per_page
+            if releases_per_page is None
+            else releases_per_page
+        )
+        self._releases_max_pages = (
+            defaults.github_releases_max_pages
+            if releases_max_pages is None
+            else releases_max_pages
+        )
+        self._rate_limit_max_wait = (
+            defaults.github_rate_limit_max_wait
+            if rate_limit_max_wait is None
+            else rate_limit_max_wait
+        )
+        self._rate_limit_warn_threshold = (
+            defaults.github_rate_limit_warn_threshold
+            if rate_limit_warn_threshold is None
+            else rate_limit_warn_threshold
+        )
+        self._retry_total = (
+            defaults.github_retry_total if retry_total is None else retry_total
+        )
+        self._retry_backoff_factor = (
+            defaults.github_retry_backoff_factor
+            if retry_backoff_factor is None
+            else retry_backoff_factor
+        )
+        self._retry_statuses = tuple(
+            defaults.github_retry_statuses if retry_statuses is None else retry_statuses
+        )
         self._session_factory = session_factory or requests.Session
         self._sleep = sleep_func
         self._session_local = threading.local()
@@ -182,9 +247,9 @@ class GitHubClient:
                 headers["Authorization"] = f"Bearer {self._token}"
             session.headers.update(headers)
             retry = Retry(
-                total=3,
-                backoff_factor=1,
-                status_forcelist=(429, 500, 502, 503, 504),
+                total=self._retry_total,
+                backoff_factor=self._retry_backoff_factor,
+                status_forcelist=self._retry_statuses,
                 allowed_methods=frozenset(["GET"]),
                 respect_retry_after_header=True,
             )
@@ -220,14 +285,14 @@ class GitHubClient:
         retry_after = response.headers.get("Retry-After")
         if retry_after is not None:
             try:
-                return max(1.0, min(float(retry_after), RATE_LIMIT_MAX_WAIT_SECONDS))
+                return max(1.0, min(float(retry_after), self._rate_limit_max_wait))
             except ValueError:
                 pass
         reset = response.headers.get("X-RateLimit-Reset")
         if reset is not None:
             try:
                 wait = float(reset) - time.time()
-                return max(1.0, min(wait, RATE_LIMIT_MAX_WAIT_SECONDS))
+                return max(1.0, min(wait, self._rate_limit_max_wait))
             except ValueError:
                 pass
         return 1.0
@@ -239,7 +304,11 @@ class GitHubClient:
             response: HTTP-ответ GitHub.
         """
         remaining = response.headers.get("X-RateLimit-Remaining")
-        if remaining is None or not remaining.isdigit() or int(remaining) > 1:
+        if (
+            remaining is None
+            or not remaining.isdigit()
+            or int(remaining) > self._rate_limit_warn_threshold
+        ):
             return
         with self._warn_lock:
             if self._is_low_limit_warned:
@@ -280,16 +349,16 @@ class GitHubClient:
         self,
         url: str,
         params: Mapping[str, str | int] | None = None,
-        per_page: int = DEFAULT_PER_PAGE,
-        max_pages: int = DEFAULT_MAX_PAGES,
+        per_page: int | None = None,
+        max_pages: int | None = None,
     ) -> list[Mapping[str, object]]:
         """Загружает все страницы списочного ответа GitHub API.
 
         Args:
             url: Абсолютный URL ресурса.
             params: Базовые query-параметры запроса.
-            per_page: Размер страницы.
-            max_pages: Максимальное количество загружаемых страниц.
+            per_page: Размер страницы; ``None`` использует настройку клиента.
+            max_pages: Максимум страниц; ``None`` использует настройку клиента.
 
         Returns:
             Объединённый список JSON-объектов со всех страниц.
@@ -297,10 +366,12 @@ class GitHubClient:
         Raises:
             GitHubApiError: При неожиданном HTTP-статусе или некорректном JSON.
         """
+        page_size = self._per_page if per_page is None else per_page
+        page_limit = self._max_pages if max_pages is None else max_pages
         results: list[Mapping[str, object]] = []
         base_params = dict(params or {})
-        for page in range(1, max_pages + 1):
-            query = {**base_params, "per_page": per_page, "page": page}
+        for page in range(1, page_limit + 1):
+            query = {**base_params, "per_page": page_size, "page": page}
             response = self._request(url, query)
             if response.status_code != 200:
                 raise GitHubApiError(f"GitHub API вернул HTTP {response.status_code} для {url}")
@@ -308,15 +379,15 @@ class GitHubClient:
             if not data:
                 break
             results.extend(data)
-            if len(data) < per_page:
+            if len(data) < page_size:
                 break
         return results
 
     def list_releases(
         self,
         repo: str,
-        per_page: int = 100,
-        max_pages: int = 3,
+        per_page: int | None = None,
+        max_pages: int | None = None,
         stop_before: datetime | None = None,
     ) -> list[RawRelease]:
         """Возвращает релизы репозитория постранично с ранней остановкой.
@@ -333,10 +404,12 @@ class GitHubClient:
         Raises:
             GitHubApiError: При ошибке HTTP-запроса или разбора ответа.
         """
-        url = f"{GITHUB_API}/repos/{repo}/releases"
+        page_size = self._releases_per_page if per_page is None else per_page
+        page_limit = self._releases_max_pages if max_pages is None else max_pages
+        url = f"{self._base_url}/repos/{repo}/releases"
         releases: list[RawRelease] = []
-        for page in range(1, max_pages + 1):
-            response = self._request(url, {"per_page": per_page, "page": page})
+        for page in range(1, page_limit + 1):
+            response = self._request(url, {"per_page": page_size, "page": page})
             if response.status_code != 200:
                 raise GitHubApiError(f"GitHub API вернул HTTP {response.status_code} для {url}")
             raw_items = _parse_json_list(response)
@@ -357,7 +430,7 @@ class GitHubClient:
                         body=_as_str(item, "body"),
                     )
                 )
-            if has_older_release or len(raw_items) < per_page:
+            if has_older_release or len(raw_items) < page_size:
                 break
         return releases
 
@@ -373,7 +446,9 @@ class GitHubClient:
         Raises:
             GitHubApiError: При ошибке HTTP-запроса или разбора ответа.
         """
-        url = f"{GITHUB_API}/repos/{repo}/security-advisories"
+        rules = get_report_rules()
+        default_severity = rules.issues.default_severity.lower()
+        url = f"{self._base_url}/repos/{repo}/security-advisories"
         advisories = []
         for item in self._get_list(url):
             parsed_vulnerabilities = []
@@ -381,7 +456,7 @@ class GitHubClient:
                 vuln = _as_mapping(raw_vuln)
                 parsed_vulnerabilities.append(
                     RawVulnerability(
-                        vulnerable_range=_as_str(vuln, "vulnerable_version_range", "см. бюллетень"),
+                        vulnerable_range=_as_str(vuln, "vulnerable_version_range"),
                         first_patched_version=_as_str(vuln, "first_patched_version") or None,
                     )
                 )
@@ -391,7 +466,7 @@ class GitHubClient:
                     html_url=_as_str(item, "html_url"),
                     cve_id=_as_str(item, "cve_id") or _as_str(item, "ghsa_id"),
                     summary=_as_str(item, "summary"),
-                    severity=_as_str(item, "severity", "medium"),
+                    severity=_as_str(item, "severity", default_severity),
                     vulnerabilities=tuple(parsed_vulnerabilities),
                 )
             )
@@ -411,7 +486,7 @@ class GitHubClient:
         Raises:
             GitHubApiError: При ошибке HTTP-запроса или разбора ответа.
         """
-        url = f"{GITHUB_API}/repos/{repo}/issues"
+        url = f"{self._base_url}/repos/{repo}/issues"
         params = {"state": state, "since": since, "sort": "updated", "direction": "desc"}
         issues = []
         for item in self._get_list(url, params=params):

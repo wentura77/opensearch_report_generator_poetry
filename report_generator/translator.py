@@ -7,6 +7,8 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol, cast
 
+from config import get_default_settings
+
 try:
     from deep_translator import GoogleTranslator
 
@@ -15,10 +17,6 @@ except ImportError:  # pragma: no cover - зависит от окружения
     HAS_TRANSLATOR = False
 
 logger = logging.getLogger(__name__)
-
-MAX_TEXT_LENGTH = 4500
-CACHE_MAX_ENTRIES = 2048
-MAX_RETRIES = 3
 
 
 class TranslationBackend(Protocol):
@@ -36,13 +34,29 @@ class TranslationBackend(Protocol):
         ...
 
 
-def _default_translator_factory() -> TranslationBackend:
-    """Создаёт переводчик Google Translate с английского на русский.
+def _make_default_translator_factory(
+    source_language: str,
+    target_language: str,
+) -> Callable[[], TranslationBackend]:
+    """Создаёт фабрику Google Translate с заданной парой языков.
+
+    Args:
+        source_language: Исходный язык перевода.
+        target_language: Целевой язык перевода.
 
     Returns:
-        Экземпляр ``GoogleTranslator``.
+        Фабрика экземпляров ``GoogleTranslator``.
     """
-    return GoogleTranslator(source="en", target="ru")
+
+    def factory() -> TranslationBackend:
+        """Создаёт переводчик с настроенными языками.
+
+        Returns:
+            Экземпляр ``GoogleTranslator``.
+        """
+        return GoogleTranslator(source=source_language, target=target_language)
+
+    return factory
 
 
 class Translator:
@@ -55,6 +69,11 @@ class Translator:
         _enabled: Флаг активности перевода.
         _request_delay: Минимальная пауза между запросами в секундах.
         _workers: Максимальное число потоков перевода.
+        _max_text_length: Максимальная длина переводимого текста.
+        _cache_max_entries: Максимум записей в кэше переводов.
+        _max_retries: Количество попыток перевода.
+        _retry_backoff_base: Основание экспоненциальной паузы повтора.
+        _retry_backoff_max: Максимальная пауза между попытками.
         _factory: Фабрика объекта переводчика.
         _translator_local: Thread-local хранилище переводчиков.
         _rate_lock: Блокировка резервирования слота запроса.
@@ -68,9 +87,17 @@ class Translator:
     def __init__(
         self,
         enabled: bool,
-        request_delay: float = 0.3,
-        workers: int = 4,
+        request_delay: float | None = None,
+        workers: int | None = None,
         translator_factory: Callable[[], TranslationBackend] | None = None,
+        *,
+        source_language: str | None = None,
+        target_language: str | None = None,
+        max_text_length: int | None = None,
+        cache_max_entries: int | None = None,
+        max_retries: int | None = None,
+        retry_backoff_base: int | None = None,
+        retry_backoff_max: int | None = None,
     ) -> None:
         """Инициализирует переводчик.
 
@@ -79,12 +106,59 @@ class Translator:
             request_delay: Минимальная пауза между запросами в секундах.
             workers: Максимальное число потоков перевода.
             translator_factory: Необязательная фабрика переводчика для тестов.
+            source_language: Исходный язык перевода.
+            target_language: Целевой язык перевода.
+            max_text_length: Максимальная длина переводимого текста.
+            cache_max_entries: Максимум записей в кэше переводов.
+            max_retries: Количество попыток перевода.
+            retry_backoff_base: Основание экспоненциальной паузы повтора.
+            retry_backoff_max: Максимальная пауза между попытками.
         """
+        defaults = get_default_settings()
+        delay = (
+            defaults.translate_request_delay
+            if request_delay is None
+            else request_delay
+        )
+        worker_count = defaults.translate_workers if workers is None else workers
+        source = (
+            defaults.translate_source_language
+            if source_language is None
+            else source_language
+        )
+        target = (
+            defaults.translate_target_language
+            if target_language is None
+            else target_language
+        )
         self._enabled = enabled and (translator_factory is not None or HAS_TRANSLATOR)
-        self._request_delay = max(request_delay, 0.0)
-        self._workers = max(workers, 1)
+        self._request_delay = max(delay, 0.0)
+        self._workers = max(worker_count, 1)
+        self._max_text_length = (
+            defaults.translate_max_text_length
+            if max_text_length is None
+            else max_text_length
+        )
+        self._cache_max_entries = (
+            defaults.translate_cache_max_entries
+            if cache_max_entries is None
+            else cache_max_entries
+        )
+        self._max_retries = (
+            defaults.translate_max_retries if max_retries is None else max_retries
+        )
+        self._retry_backoff_base = (
+            defaults.translate_retry_backoff_base
+            if retry_backoff_base is None
+            else retry_backoff_base
+        )
+        self._retry_backoff_max = (
+            defaults.translate_retry_backoff_max
+            if retry_backoff_max is None
+            else retry_backoff_max
+        )
         self._factory: Callable[[], TranslationBackend] = (
-            translator_factory or _default_translator_factory
+            translator_factory or _make_default_translator_factory(source, target)
         )
         self._translator_local = threading.local()
         self._rate_lock = threading.Lock()
@@ -145,14 +219,15 @@ class Translator:
         """
         translator = self._get_translator()
         last_error: Exception | None = None
-        for attempt in range(1, MAX_RETRIES + 1):
+        for attempt in range(1, self._max_retries + 1):
             self._wait_slot()
             try:
-                return translator.translate(text[:MAX_TEXT_LENGTH]) or text
+                return translator.translate(text[: self._max_text_length]) or text
             except Exception as exc:  # noqa: BLE001 - библиотека перевода бросает разные типы ошибок
                 last_error = exc
-                if attempt < MAX_RETRIES:
-                    time.sleep(min(2**attempt, 10))
+                if attempt < self._max_retries:
+                    backoff = self._retry_backoff_base**attempt
+                    time.sleep(min(backoff, self._retry_backoff_max))
         if last_error is not None:
             self._warn_unavailable(last_error)
         return text
@@ -174,7 +249,7 @@ class Translator:
             return cached
         translated = self._translate_with_retries(text)
         with self._cache_lock:
-            if len(self._cache) >= CACHE_MAX_ENTRIES:
+            if len(self._cache) >= self._cache_max_entries:
                 self._cache.clear()
             self._cache[text] = translated
         return translated

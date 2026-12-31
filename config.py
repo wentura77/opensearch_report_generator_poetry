@@ -1,20 +1,26 @@
-"""Загрузка и валидация глобальных настроек отчёта из переменных окружения (и .env).
+"""Загрузка и валидация глобальных настроек отчёта из YAML и переменных окружения.
 
-Описание продуктов и их линий версий вынесено в каталог products.d и
-загружается модулем report_generator.product_config.
+Значения по умолчанию вынесены в ``config/settings.yaml``. Переменные
+окружения (и ``.env``) используются только как необязательные переопределения.
+Описание продуктов и их линий версий вынесено в каталог ``products.d``.
 """
 
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 from report_generator.errors import ConfigError
+from report_generator.yaml_config import load_yaml_node
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+PROJECT_ROOT = Path(__file__).resolve().parent
+DEFAULT_SETTINGS_PATH = PROJECT_ROOT / "config" / "settings.yaml"
+
+load_dotenv(PROJECT_ROOT / ".env")
 
 MONTHS_RU = (
     "",
@@ -54,6 +60,29 @@ class Settings:
         max_workers: Число потоков для запросов к GitHub API.
         translate_workers: Число потоков для перевода.
         request_timeout: Таймаут HTTP-запроса в секундах.
+        reports_dir: Каталог YAML-файлов preset отчётов.
+        templates_dir: Каталог HTML-шаблонов отчёта.
+        template_name: Имя HTML-шаблона отчёта.
+        output_filename_template: Шаблон имени итоговых файлов.
+        timestamp_format: Формат timestamp в именах итоговых файлов.
+        generated_at_format: Формат подписи времени генерации в PDF.
+        github_base_url: Базовый URL GitHub API.
+        github_per_page: Размер страницы GitHub API для списочных запросов.
+        github_max_pages: Максимум страниц для обычных списочных запросов.
+        github_releases_per_page: Размер страницы для релизов.
+        github_releases_max_pages: Максимум страниц для релизов.
+        github_rate_limit_max_wait: Максимальная пауза при rate limit в секундах.
+        github_rate_limit_warn_threshold: Порог остатка лимита для предупреждения.
+        github_retry_total: Количество повторов HTTP-клиента.
+        github_retry_backoff_factor: Множитель backoff HTTP-повторов.
+        github_retry_statuses: HTTP-статусы, при которых выполняется повтор.
+        translate_source_language: Исходный язык перевода.
+        translate_target_language: Целевой язык перевода.
+        translate_max_text_length: Максимальная длина переводимого текста.
+        translate_cache_max_entries: Максимум записей в кэше переводов.
+        translate_max_retries: Количество попыток перевода.
+        translate_retry_backoff_base: Основание экспоненциальной паузы перевода.
+        translate_retry_backoff_max: Максимальная пауза между попытками перевода.
     """
 
     start_date: str
@@ -72,6 +101,42 @@ class Settings:
     max_workers: int
     translate_workers: int
     request_timeout: int
+    reports_dir: str
+    templates_dir: str
+    template_name: str
+    output_filename_template: str
+    timestamp_format: str
+    generated_at_format: str
+    github_base_url: str
+    github_per_page: int
+    github_max_pages: int
+    github_releases_per_page: int
+    github_releases_max_pages: int
+    github_rate_limit_max_wait: float
+    github_rate_limit_warn_threshold: int
+    github_retry_total: int
+    github_retry_backoff_factor: float
+    github_retry_statuses: tuple[int, ...]
+    translate_source_language: str
+    translate_target_language: str
+    translate_max_text_length: int
+    translate_cache_max_entries: int
+    translate_max_retries: int
+    translate_retry_backoff_base: int
+    translate_retry_backoff_max: int
+
+
+def resolve_project_path(value: str | Path) -> Path:
+    """Разрешает относительный путь от корня проекта.
+
+    Args:
+        value: Абсолютный или относительный путь.
+
+    Returns:
+        Абсолютный путь.
+    """
+    path = Path(value)
+    return path if path.is_absolute() else PROJECT_ROOT / path
 
 
 def _env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
@@ -131,6 +196,21 @@ def _env_float(env: Mapping[str, str], name: str, default: float) -> float:
         return default
 
 
+def _env_str(env: Mapping[str, str], name: str, default: str) -> str:
+    """Читает строковое значение из переменных окружения.
+
+    Args:
+        env: Отображение переменных окружения.
+        name: Имя переменной.
+        default: Значение при отсутствии переменной.
+
+    Returns:
+        Значение переменной или значение по умолчанию.
+    """
+    value = env.get(name)
+    return default if value is None else value
+
+
 def _parse_iso_utc(value: str) -> datetime:
     """Преобразует ISO 8601 строку в timezone-aware datetime в UTC.
 
@@ -174,25 +254,53 @@ def get_previous_month_range(now: datetime | None = None) -> tuple[str, str, str
     )
 
 
-def load_settings(env: Mapping[str, str] | None = None) -> Settings:
-    """Создаёт глобальные настройки из переменных окружения.
+def load_settings(
+    env: Mapping[str, str] | None = None,
+    settings_path: Path | None = None,
+) -> Settings:
+    """Создаёт глобальные настройки из YAML-файла и переменных окружения.
 
     Args:
         env: Отображение переменных окружения; по умолчанию ``os.environ``.
+        settings_path: Необязательный путь к YAML-файлу настроек.
 
     Returns:
         Заполненный экземпляр ``Settings``.
 
     Raises:
-        ConfigError: Если даты начала или конца периода некорректны.
+        ConfigError: Если YAML-файл некорректен или даты периода неверны.
     """
     source = os.environ if env is None else env
-    if _env_bool(source, "AUTO_PREVIOUS_MONTH", False):
+    path = settings_path or DEFAULT_SETTINGS_PATH
+    root = load_yaml_node(path)
+    period = root.mapping("period")
+    report = root.mapping("report")
+    translation = root.mapping("translation")
+    github = root.mapping("github")
+
+    auto_previous_month = _env_bool(
+        source,
+        "AUTO_PREVIOUS_MONTH",
+        period.boolean("auto_previous_month"),
+    )
+    if auto_previous_month:
         start_date, end_date, report_period_label = get_previous_month_range()
     else:
-        start_date = source.get("START_DATE", "2026-12-01T00:00:00Z")
-        end_date = source.get("END_DATE", "2026-12-31T23:59:59Z")
-        report_period_label = source.get("REPORT_PERIOD_LABEL", "Декабрь 2026")
+        start_date = _env_str(
+            source,
+            "START_DATE",
+            period.string("start_date"),
+        )
+        end_date = _env_str(
+            source,
+            "END_DATE",
+            period.string("end_date"),
+        )
+        report_period_label = _env_str(
+            source,
+            "REPORT_PERIOD_LABEL",
+            period.string("label"),
+        )
 
     try:
         start_dt = _parse_iso_utc(start_date)
@@ -208,18 +316,94 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         start_dt=start_dt,
         end_dt=end_dt,
         report_period_label=report_period_label,
-        report_title=source.get("REPORT_TITLE", "Бюллетень безопасности и релизов продуктов"),
-        report_preset=source.get("REPORT_PRESET", "").strip(),
+        report_title=_env_str(
+            source,
+            "REPORT_TITLE",
+            report.string("title"),
+        ),
+        report_preset=_env_str(
+            source,
+            "REPORT_PRESET",
+            report.string("preset", allow_empty=True),
+        ).strip(),
         github_token=source.get("GITHUB_TOKEN", ""),
-        products_file=source.get("PRODUCTS_FILE", "products.d"),
-        max_issues_per_tab=_env_int(source, "MAX_ISSUES_PER_TAB", 25),
-        enable_auto_translate=_env_bool(source, "ENABLE_AUTO_TRANSLATE", True),
-        translate_request_delay=_env_float(source, "TRANSLATE_REQUEST_DELAY", 0.3),
-        output_dir=source.get("OUTPUT_DIR", "output"),
-        max_workers=_env_int(source, "MAX_WORKERS", 8),
-        translate_workers=_env_int(source, "TRANSLATE_WORKERS", 4),
-        request_timeout=_env_int(source, "REQUEST_TIMEOUT", 15),
+        products_file=_env_str(
+            source,
+            "PRODUCTS_FILE",
+            report.string("products_file"),
+        ),
+        max_issues_per_tab=_env_int(
+            source,
+            "MAX_ISSUES_PER_TAB",
+            report.integer("max_issues_per_tab"),
+        ),
+        enable_auto_translate=_env_bool(
+            source,
+            "ENABLE_AUTO_TRANSLATE",
+            translation.boolean("enabled"),
+        ),
+        translate_request_delay=_env_float(
+            source,
+            "TRANSLATE_REQUEST_DELAY",
+            translation.number("request_delay"),
+        ),
+        output_dir=_env_str(
+            source,
+            "OUTPUT_DIR",
+            report.string("output_dir"),
+        ),
+        max_workers=_env_int(
+            source,
+            "MAX_WORKERS",
+            github.integer("max_workers"),
+        ),
+        translate_workers=_env_int(
+            source,
+            "TRANSLATE_WORKERS",
+            translation.integer("workers"),
+        ),
+        request_timeout=_env_int(
+            source,
+            "REQUEST_TIMEOUT",
+            github.integer("timeout"),
+        ),
+        reports_dir=report.string("reports_dir"),
+        templates_dir=report.string("templates_dir"),
+        template_name=report.string("template_name"),
+        output_filename_template=report.string("output_filename_template"),
+        timestamp_format=report.string("timestamp_format"),
+        generated_at_format=report.string("generated_at_format"),
+        github_base_url=github.string("base_url"),
+        github_per_page=github.integer("per_page"),
+        github_max_pages=github.integer("max_pages"),
+        github_releases_per_page=github.integer("releases_per_page"),
+        github_releases_max_pages=github.integer("releases_max_pages"),
+        github_rate_limit_max_wait=github.number("rate_limit_max_wait"),
+        github_rate_limit_warn_threshold=github.integer("rate_limit_warn_threshold"),
+        github_retry_total=github.integer("retry_total"),
+        github_retry_backoff_factor=github.number("retry_backoff_factor"),
+        github_retry_statuses=github.integer_tuple("retry_statuses"),
+        translate_source_language=translation.string("source_language"),
+        translate_target_language=translation.string("target_language"),
+        translate_max_text_length=translation.integer("max_text_length"),
+        translate_cache_max_entries=translation.integer("cache_max_entries"),
+        translate_max_retries=translation.integer("max_retries"),
+        translate_retry_backoff_base=translation.integer("retry_backoff_base"),
+        translate_retry_backoff_max=translation.integer("retry_backoff_max"),
     )
+
+
+@lru_cache(maxsize=1)
+def get_default_settings() -> Settings:
+    """Возвращает закэшированные настройки из ``config/settings.yaml``.
+
+    Переменные окружения при этом не учитываются, чтобы значения по умолчанию
+    оставались детерминированными для клиентов и вспомогательных компонентов.
+
+    Returns:
+        Настройки со значениями по умолчанию из YAML.
+    """
+    return load_settings({})
 
 
 def apply_period_overrides(
@@ -299,6 +483,52 @@ def validate_settings(settings: Settings) -> None:
         errors.append("REPORT_PERIOD_LABEL не может быть пустым")
     if not settings.output_dir.strip():
         errors.append("OUTPUT_DIR не может быть пустым")
+    if not settings.reports_dir.strip():
+        errors.append("REPORTS_DIR не может быть пустым")
+    if not settings.templates_dir.strip():
+        errors.append("TEMPLATES_DIR не может быть пустым")
+    if not settings.template_name.strip():
+        errors.append("TEMPLATE_NAME не может быть пустым")
+    if "{timestamp}" not in settings.output_filename_template:
+        errors.append("OUTPUT_FILENAME_TEMPLATE должен содержать {timestamp}")
+    if not settings.timestamp_format.strip():
+        errors.append("TIMESTAMP_FORMAT не может быть пустым")
+    if not settings.generated_at_format.strip():
+        errors.append("GENERATED_AT_FORMAT не может быть пустым")
+    if not settings.github_base_url.strip():
+        errors.append("GITHUB_BASE_URL не может быть пустым")
+    if settings.github_per_page <= 0:
+        errors.append("GITHUB_PER_PAGE должен быть положительным числом")
+    if settings.github_max_pages <= 0:
+        errors.append("GITHUB_MAX_PAGES должен быть положительным числом")
+    if settings.github_releases_per_page <= 0:
+        errors.append("GITHUB_RELEASES_PER_PAGE должен быть положительным числом")
+    if settings.github_releases_max_pages <= 0:
+        errors.append("GITHUB_RELEASES_MAX_PAGES должен быть положительным числом")
+    if settings.github_rate_limit_max_wait <= 0:
+        errors.append("GITHUB_RATE_LIMIT_MAX_WAIT должен быть положительным числом")
+    if settings.github_rate_limit_warn_threshold < 0:
+        errors.append("GITHUB_RATE_LIMIT_WARN_THRESHOLD не может быть отрицательным")
+    if settings.github_retry_total < 0:
+        errors.append("GITHUB_RETRY_TOTAL не может быть отрицательным")
+    if settings.github_retry_backoff_factor < 0:
+        errors.append("GITHUB_RETRY_BACKOFF_FACTOR не может быть отрицательным")
+    if not settings.github_retry_statuses:
+        errors.append("GITHUB_RETRY_STATUSES не может быть пустым")
+    if not settings.translate_source_language.strip():
+        errors.append("TRANSLATE_SOURCE_LANGUAGE не может быть пустым")
+    if not settings.translate_target_language.strip():
+        errors.append("TRANSLATE_TARGET_LANGUAGE не может быть пустым")
+    if settings.translate_max_text_length <= 0:
+        errors.append("TRANSLATE_MAX_TEXT_LENGTH должен быть положительным числом")
+    if settings.translate_cache_max_entries <= 0:
+        errors.append("TRANSLATE_CACHE_MAX_ENTRIES должен быть положительным числом")
+    if settings.translate_max_retries <= 0:
+        errors.append("TRANSLATE_MAX_RETRIES должен быть положительным числом")
+    if settings.translate_retry_backoff_base <= 0:
+        errors.append("TRANSLATE_RETRY_BACKOFF_BASE должен быть положительным числом")
+    if settings.translate_retry_backoff_max < 0:
+        errors.append("TRANSLATE_RETRY_BACKOFF_MAX не может быть отрицательным")
 
     if errors:
         raise ConfigError("; ".join(errors))

@@ -1,0 +1,59 @@
+excel:
+  font_family: "Calibri"
+  border_style: "thin"
+  border_color: "CBD5E1"
+  fills:
+    banner: "0F172A"
+    header: "1E293B"
+    high: "FEE2E2"
+    medium: "FEF3C7"
+    ok: "DCFCE7"
+    eol: "F1F5F9"
+  fonts:
+    banner:
+      size: 13
+      bold: true
+      color: "FFFFFF"
+      underline: null
+    header:
+      size: 10
+      bold: true
+      color: "FFFFFF"
+      underline: null
+    subheader:
+      size: 11
+      bold: true
+      color: "0F172A"
+      underline: null
+    body:
+      size: 10
+      bold: false
+      color: "1E293B"
+      underline: null
+    link:
+      size: 10
+      bold: false
+      color: "0284C7"
+      underline: "single"
+    high:
+      size: 10
+      bold: true
+      color: "B91C1C"
+      underline: null
+    medium:
+      size: 10
+      bold: true
+      color: "B45309"
+      underline: null
+    ok:
+      size: 10
+      bold: true
+      color: "15803D"
+      underline: null
+  row_heights:
+    title: 30
+    header: 24
+  column_widths:
+    overview: [30, 16, 24, 14, 14, 24]
+    releases: [22, 10, 22, 16, 16, 58, 42]
+    summary: [12, 18, 22, 16, 15, 16, 26, 58, 42]
