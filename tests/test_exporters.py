@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import openpyxl
+import weasyprint
 
 import config
 from report_generator.excel_exporter import export_excel
@@ -67,6 +68,7 @@ def make_data() -> ReportData:
                     LineReport(
                         line="2",
                         latest_version="2.19.9",
+                        latest_release_date="2026-12-16",
                         support_matrix=[
                             SupportStatus("2.19", "На поддержке", "badge-ok", "Актуальная ветка")
                         ],
@@ -86,6 +88,7 @@ def make_data() -> ReportData:
                     LineReport(
                         line="3",
                         latest_version="3.10.1",
+                        latest_release_date="2026-12-17",
                         support_matrix=[
                             SupportStatus("3.10", "На поддержке", "badge-ok", "Актуальная ветка")
                         ],
@@ -104,7 +107,11 @@ def make_data() -> ReportData:
                 title="OpenSearch Dashboards",
                 sheet_prefix="Dashboards",
                 lines=[
-                    LineReport(line="3", latest_version="3.10.1"),
+                    LineReport(
+                        line="3",
+                        latest_version="3.10.1",
+                        latest_release_date="2026-12-17",
+                    ),
                 ],
             ),
         ]
@@ -119,8 +126,33 @@ def test_render_html_escapes_untrusted_titles_and_urls() -> None:
     assert "https://example.com/?a=1&amp;b=2" in html
     assert "OpenSearch 3.x" in html
     assert "OpenSearch Dashboards 3.x" in html
+    assert "2.19.9 (2026-12-16)" in html
+    assert "3.10.1 (2026-12-17)" in html
     assert "Other" in html
     assert "сводно" in html
+
+
+def test_render_html_uses_landscape_page_for_category_summary() -> None:
+    settings = config.load_settings(BASE_ENV)
+    html = render_report_html(make_data(), settings, TEMPLATES_DIR, generated_at="2026-12-29 00:00 UTC")
+    assert "@page landscape" in html
+    assert 'class="landscape-section"' in html
+    assert "Сводка по категориям" in html
+    assert "OpenSearch 3.x" in html
+
+
+def test_render_html_groups_support_tables_in_landscape_section() -> None:
+    settings = config.load_settings(BASE_ENV)
+    html = render_report_html(make_data(), settings, TEMPLATES_DIR, generated_at="2026-12-29 00:00 UTC")
+    start = html.index('class="landscape-section support-section"')
+    end = html.index("</section>", start)
+    support_section = html[start:end]
+    assert "OpenSearch 2.x — статус поддержки" in support_section
+    assert "OpenSearch 3.x — статус поддержки" in support_section
+    assert "OpenSearch Dashboards 3.x — статус поддержки" in support_section
+    assert support_section.count("статус поддержки") == 3
+    assert ".support-section h2" in html
+    assert "break-before: auto;" in html
 
 
 def test_export_excel_creates_summary_sheets_and_rows(tmp_path: Path) -> None:
@@ -160,6 +192,8 @@ def test_export_excel_creates_summary_sheets_and_rows(tmp_path: Path) -> None:
     assert "Декабрь 2026" in overview["A1"].value
     values = [cell.value for row in overview.iter_rows() for cell in row]
     assert "OpenSearch Dashboards" in values
+    assert "2.19.9 (2026-12-16)" in values
+    assert "3.10.1 (2026-12-17)" in values
     assert "Other" in values
     assert "На поддержке" in values
 
@@ -194,6 +228,10 @@ def test_export_pdf_creates_non_empty_pdf(tmp_path: Path) -> None:
     assert pdf_path.exists()
     assert pdf_path.stat().st_size > 1000
     assert pdf_path.read_bytes().startswith(b"%PDF")
+    document = weasyprint.HTML(filename=str(html_path)).render()
+    page_sizes = [(page.width, page.height) for page in document.pages]
+    assert any(width > height for width, height in page_sizes)
+    assert any(width < height for width, height in page_sizes)
 
 
 def test_render_html_displays_minor_line_labels() -> None:

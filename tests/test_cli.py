@@ -12,6 +12,7 @@ from report_generator.product_config import (
     VersionLineConfig,
     load_products,
 )
+from report_generator.report_preset import ReportPreset
 
 BASE_ENV = {
     "PRODUCTS_FILE": "products.d",
@@ -325,6 +326,100 @@ def test_parse_arguments_rejects_report_conflicts_and_empty_reports() -> None:
     with pytest.raises(SystemExit) as empty:
         cli.parse_arguments(["--reports", ","])
     assert empty.value.code == 2
+
+
+def test_parse_arguments_supports_list_reports_and_rejects_conflicts() -> None:
+    """Проверяет --list-reports и его взаимоисключение с выбором отчёта."""
+    arguments = cli.parse_arguments(["--list-reports"])
+    assert arguments.list_reports is True
+    assert arguments.report is None
+    assert arguments.reports is None
+
+    for argv in (
+        ["--list-reports", "--report", "etcd"],
+        ["--list-reports", "--reports", "etcd"],
+    ):
+        with pytest.raises(SystemExit) as conflict:
+            cli.parse_arguments(argv)
+        assert conflict.value.code == 2
+
+
+def test_format_report_presets_describes_products_groups_and_title() -> None:
+    """Проверяет человекочитаемое описание presets для списка отчётов."""
+    presets = (
+        ReportPreset(
+            name="all",
+            products_dir="products.d",
+            title=None,
+            output_dir=None,
+            product_keys=(),
+            groups=(),
+        ),
+        ReportPreset(
+            name="etcd",
+            products_dir="products.d",
+            title="Отчёт по ETCD",
+            output_dir="output/etcd",
+            product_keys=("etcd",),
+            groups=(),
+        ),
+        ReportPreset(
+            name="mixed",
+            products_dir="products.d",
+            title="Смешанный",
+            output_dir=None,
+            product_keys=("etcd",),
+            groups=("infrastructure",),
+        ),
+    )
+
+    assert cli.format_report_presets(presets) == (
+        "all — все продукты",
+        "etcd — Отчёт по ETCD (products: etcd)",
+        "mixed — Смешанный (products: etcd; groups: infrastructure)",
+    )
+
+
+def test_main_list_reports_prints_presets_without_generation(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Проверяет список отчётов без загрузки настроек и запуска генерации."""
+    presets = (
+        ReportPreset(
+            name="etcd",
+            products_dir="products.d",
+            title="Отчёт по ETCD",
+            output_dir="output/etcd",
+            product_keys=("etcd",),
+            groups=(),
+        ),
+    )
+
+    def fail_load_settings() -> config.Settings:
+        """Запрещает вызов загрузки настроек при выводе списка."""
+        raise AssertionError("load_settings не должен вызываться")
+
+    def fail_run(
+        settings: config.Settings,
+        products: tuple[ProductConfig, ...],
+    ) -> None:
+        """Запрещает запуск генерации при выводе списка."""
+        raise AssertionError("run не должен вызываться")
+
+    monkeypatch.setattr(cli, "load_report_presets", lambda: presets)
+    monkeypatch.setattr(cli, "load_settings", fail_load_settings)
+    monkeypatch.setattr(cli, "run", fail_run)
+
+    with caplog.at_level("INFO"):
+        cli.main(["--list-reports"])
+
+    messages = [record.message for record in caplog.records]
+    assert "Доступные отчёты:" in messages
+    assert any(
+        "etcd — Отчёт по ETCD (products: etcd)" in message
+        for message in messages
+    )
 
 
 def test_main_generates_multiple_reports_at_once(

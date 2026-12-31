@@ -96,14 +96,36 @@ class SupportStatus:
 
 @dataclass(slots=True)
 class LineReport:
-    """Данные отчёта по одной линии версий продукта."""
+    """Данные отчёта по одной линии версий продукта.
+
+    Attributes:
+        line: Идентификатор линии версий.
+        latest_version: Последняя известная версия линии.
+        latest_release_date: Дата релиза последней версии в формате YYYY-MM-DD.
+        support_matrix: Матрица статуса поддержки версий.
+        releases: Релизы линии за отчётный период.
+        open_items: Открытые записи линии.
+        closed_items: Закрытые записи линии.
+    """
 
     line: str
     latest_version: str
+    latest_release_date: str = ""
     support_matrix: list[SupportStatus] = field(default_factory=list)
     releases: list[Release] = field(default_factory=list)
     open_items: list[IssueItem] = field(default_factory=list)
     closed_items: list[IssueItem] = field(default_factory=list)
+
+    @property
+    def latest_version_label(self) -> str:
+        """Возвращает последнюю версию с датой релиза для отображения.
+
+        Returns:
+            Строка вида ``3.10.1 (2026-12-17)`` или только версия без даты.
+        """
+        if self.latest_release_date:
+            return f"{self.latest_version} ({self.latest_release_date})"
+        return self.latest_version
 
     def all_items(self) -> list[IssueItem]:
         """Возвращает все записи линии версий."""

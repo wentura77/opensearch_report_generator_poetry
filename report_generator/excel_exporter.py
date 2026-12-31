@@ -133,7 +133,7 @@ def _build_overview(ws: Worksheet, data: ReportData, settings: Settings, styles:
                 [
                     product.title,
                     f"{line.line}.x",
-                    line.latest_version,
+                    line.latest_version_label,
                     len(line.open_items),
                     len(line.closed_items),
                     max_severity,

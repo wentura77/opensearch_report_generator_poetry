@@ -244,6 +244,12 @@ def test_build_support_matrix_handles_supported_eol_and_missing() -> None:
         "2.19": "На поддержке",
     }
     assert "4.0" in matrix[1].note
+    with_date = build_support_matrix(
+        ["3.10"],
+        "3.10.1",
+        latest_release_date="2026-12-17",
+    )
+    assert "3.10.1 (2026-12-17)" in with_date[0].note
     missing = build_support_matrix(["3.0"], "")
     assert missing[0].status == "Нет данных"
     assert "3.x" in missing[0].note
@@ -467,6 +473,9 @@ def test_report_service_collects_products_lines_and_other() -> None:
     major3 = opensearch.lines[1]
     assert major2.latest_version == "2.19.9"
     assert major3.latest_version == "3.10.1"
+    assert major2.latest_release_date == "2026-12-16"
+    assert major3.latest_release_date == "2026-12-17"
+    assert major2.latest_version_label == "2.19.9 (2026-12-16)"
     assert [release.version for release in major2.releases] == ["2.19.9"]
     assert [release.version for release in major3.releases] == ["3.10.1"]
     assert major2.releases[0].notes == ["RU:fix bug"]
@@ -511,6 +520,8 @@ def test_report_service_collects_products_lines_and_other() -> None:
     dash_major2, dash_major3 = dashboards.lines
     assert dash_major2.latest_version == "2.19.9"
     assert dash_major3.latest_version == "3.10.1"
+    assert dash_major2.latest_release_date == "2026-12-16"
+    assert dash_major3.latest_release_date == "2026-12-17"
     assert [item.id for item in dash_major3.open_items] == ["#30"]
     assert [item.id for item in dashboards.unassigned_open] == ["#31"]
     assert dashboards.unassigned_closed == []
@@ -662,6 +673,8 @@ def test_report_service_handles_api_errors_gracefully() -> None:
     opensearch = data.products[0]
     assert opensearch.lines[0].latest_version == "2.19.9"
     assert opensearch.lines[1].latest_version == "3.10.1"
+    assert opensearch.lines[0].latest_release_date == ""
+    assert opensearch.lines[0].latest_version_label == "2.19.9"
 
 
 def test_report_service_splits_minor_lines_for_etcd() -> None:
@@ -760,6 +773,8 @@ def test_report_service_splits_minor_lines_for_etcd() -> None:
 
     assert line35.latest_version == "3.5.37"
     assert line36.latest_version == "3.6.18"
+    assert line35.latest_release_date == "2026-12-10"
+    assert line36.latest_release_date == "2026-12-11"
     assert [release.version for release in line35.releases] == ["v3.5.37"]
     assert [release.version for release in line36.releases] == ["v3.6.18"]
     assert line35.releases[0].line == "3.5"

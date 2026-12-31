@@ -1,4 +1,4 @@
 title: "Отчёт по OpenSearch"
-products:
-  - opensearch
+groups:
+  - search
 output_dir: output/opensearch

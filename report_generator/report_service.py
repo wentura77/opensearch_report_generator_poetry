@@ -328,6 +328,7 @@ def build_support_matrix(
     latest_version: str,
     support_note: str = DEFAULT_SUPPORT_NOTE,
     *,
+    latest_release_date: str = "",
     line: str = "",
 ) -> list[SupportStatus]:
     """Строит матрицу статуса поддержки версий линии.
@@ -336,12 +337,18 @@ def build_support_matrix(
         versions: Используемые минорные версии.
         latest_version: Последняя известная версия линии.
         support_note: Текст политики поддержки.
+        latest_release_date: Дата релиза последней версии в формате YYYY-MM-DD.
         line: Идентификатор линии для подписи в примечаниях.
 
     Returns:
         Список строк матрицы поддержки.
     """
     matrix: list[SupportStatus] = []
+    latest_label = (
+        f"{latest_version} ({latest_release_date})"
+        if latest_release_date
+        else latest_version
+    )
     for version in versions:
         series = line or version.split(".")[0]
         latest = latest_version
@@ -353,7 +360,7 @@ def build_support_matrix(
         elif version == latest_minor:
             status = SUPPORTED_STATUS
             badge_cls = "badge-ok"
-            note = f"Актуальная минорная ветка серии {series}.x (текущий релиз — {latest})."
+            note = f"Актуальная минорная ветка серии {series}.x (текущий релиз — {latest_label})."
             if support_note:
                 note = f"{note} {support_note}"
         else:
@@ -645,10 +652,17 @@ class ReportService:
                 published = parse_github_dt(raw.published_at)
                 if published is not None and published > settings.end_dt:
                     continue
-                current = line_reports[line].latest_version
+                current = line_reports[line]
                 normalized = normalize_version(raw.tag)
-                if parse_version(normalized) > parse_version(current):
-                    line_reports[line].latest_version = normalized
+                published_date = raw.published_at[:10]
+                if parse_version(normalized) > parse_version(current.latest_version):
+                    current.latest_version = normalized
+                    current.latest_release_date = published_date
+                elif (
+                    parse_version(normalized) == parse_version(current.latest_version)
+                    and not current.latest_release_date
+                ):
+                    current.latest_release_date = published_date
 
         for line_config in product.lines:
             report = line_reports[line_config.line]
@@ -656,6 +670,7 @@ class ReportService:
                 line_config.used_versions,
                 report.latest_version,
                 line_config.support_note,
+                latest_release_date=report.latest_release_date,
                 line=line_config.line,
             )
 

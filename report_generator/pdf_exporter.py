@@ -18,7 +18,7 @@ class _LineView:
 
     Attributes:
         line: Идентификатор линии версий.
-        latest_version: Последняя известная версия линии.
+        latest_version_label: Последняя версия линии с датой релиза.
         releases: Релизы линии.
         support_matrix: Матрица статуса поддержки.
         open_items: Открытые записи линии.
@@ -27,7 +27,7 @@ class _LineView:
         max_badge: CSS-класс максимальной критичности.
     """
     line: str
-    latest_version: str
+    latest_version_label: str
     releases: list[Release]
     support_matrix: list[SupportStatus]
     open_items: list[IssueItem]
@@ -106,7 +106,7 @@ def _build_views(data: ReportData) -> list[_ProductView]:
             line_views.append(
                 _LineView(
                     line=line.line,
-                    latest_version=line.latest_version,
+                    latest_version_label=line.latest_version_label,
                     releases=line.releases,
                     support_matrix=line.support_matrix,
                     open_items=line.open_items,

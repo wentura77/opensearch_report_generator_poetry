@@ -201,6 +201,35 @@ def load_report_preset(name: str, reports_dir: Path | None = None) -> ReportPres
     return parse_report_preset(data, name=normalized, source=f"preset '{normalized}'")
 
 
+def load_report_presets(reports_dir: Path | None = None) -> tuple[ReportPreset, ...]:
+    """Загружает все presets отчётов из каталога в алфавитном порядке.
+
+    Args:
+        reports_dir: Каталог preset; по умолчанию ``config/reports`` в корне проекта.
+
+    Returns:
+        Кортеж провалидированных preset в порядке имён файлов.
+
+    Raises:
+        ConfigError: Если каталог отсутствует или содержит некорректный preset.
+    """
+    directory = reports_dir or DEFAULT_REPORTS_DIR
+    if not directory.is_dir():
+        raise ConfigError(f"Не найден каталог presets отчётов {directory}")
+    paths = sorted(
+        (
+            path
+            for path in directory.glob("*.yaml")
+            if path.is_file() and not path.name.startswith(".")
+        ),
+        key=lambda path: path.stem,
+    )
+    return tuple(
+        load_report_preset(path.stem, reports_dir=directory)
+        for path in paths
+    )
+
+
 def select_preset_products(
     products: Sequence[ProductConfig],
     preset: ReportPreset,

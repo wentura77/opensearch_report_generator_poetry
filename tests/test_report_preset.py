@@ -9,11 +9,10 @@ from report_generator.report_preset import (
     ReportPreset,
     apply_report_preset,
     load_report_preset,
+    load_report_presets,
     parse_report_preset,
     select_preset_products,
 )
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def load_catalog_products() -> tuple[ProductConfig, ...]:
@@ -96,24 +95,58 @@ def test_load_report_preset_reads_repo_presets() -> None:
     opensearch = load_report_preset("opensearch")
     assert opensearch.title == "Отчёт по OpenSearch"
     assert opensearch.output_dir == "output/opensearch"
-    assert opensearch.product_keys == ("opensearch",)
+    assert opensearch.groups == ("search",)
+    assert opensearch.product_keys == ()
 
-    search = load_report_preset("search")
-    assert search.title == "Отчёт по продуктам поиска"
-    assert search.output_dir == "output/search"
-    assert search.groups == ("search",)
-    assert search.product_keys == ()
+    with pytest.raises(ConfigError, match="Не найден preset"):
+        load_report_preset("search")
 
 
 def test_repo_presets_load_and_select_products() -> None:
     """Проверяет загрузку всех presets репозитория и выбор продуктов."""
     products = load_catalog_products()
-    preset_paths = sorted((PROJECT_ROOT / "config" / "reports").glob("*.yaml"))
-    assert preset_paths
-    for path in preset_paths:
-        preset = load_report_preset(path.stem)
+    presets = load_report_presets()
+    assert presets
+    assert [preset.name for preset in presets] == sorted(
+        preset.name for preset in presets
+    )
+    for preset in presets:
         selected = select_preset_products(products, preset)
-        assert selected, f"Preset {path.name} не выбрал ни одного продукта"
+        assert selected, f"Preset {preset.name} не выбрал ни одного продукта"
+
+
+def test_load_report_presets_reads_directory_in_sorted_order(
+    tmp_path: Path,
+) -> None:
+    """Проверяет загрузку всех presets временного каталога по алфавиту."""
+    (tmp_path / "beta.yaml").write_text(
+        "title: Beta\nproducts: [beta]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "alpha.yaml").write_text(
+        "title: Alpha\ngroups: [core]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "ignored.txt").write_text("not a preset", encoding="utf-8")
+
+    presets = load_report_presets(tmp_path)
+
+    assert [preset.name for preset in presets] == ["alpha", "beta"]
+    assert presets[0].title == "Alpha"
+    assert presets[0].groups == ("core",)
+    assert presets[1].product_keys == ("beta",)
+
+
+def test_load_report_presets_rejects_missing_directory_and_bad_preset(
+    tmp_path: Path,
+) -> None:
+    """Проверяет ошибки для отсутствующего каталога и битого preset."""
+    with pytest.raises(ConfigError, match="Не найден каталог presets"):
+        load_report_presets(tmp_path / "missing")
+
+    (tmp_path / "broken.yaml").write_text("products: [", encoding="utf-8")
+    with pytest.raises(ConfigError, match="Некорректный YAML"):
+        load_report_presets(tmp_path)
 
 
 def test_parse_report_preset_supports_optional_fields() -> None:

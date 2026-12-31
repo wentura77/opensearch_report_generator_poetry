@@ -19,6 +19,9 @@
       color: #64748b;
     }
   }
+  @page landscape {
+    size: A4 landscape;
+  }
   body { font-family: 'DejaVu Sans', Arial, sans-serif; font-size: 10pt; line-height: 1.48; color: #1e293b; margin: 0; padding: 0; }
   .header-banner { background-color: #0f172a; color: #ffffff; padding: 18px 22px; border-radius: 6px; margin-bottom: 18px; border-left: 6px solid #0284c7; }
   .header-banner h1 { margin: 0 0 6px 0; font-size: 17pt; font-weight: bold; }
@@ -57,6 +60,18 @@
   }
   .meta-table {
     break-inside: avoid;
+  }
+  .landscape-section {
+    page: landscape;
+  }
+  .landscape-section h3 {
+    margin-top: 0;
+  }
+  .support-section h2 {
+    break-before: auto;
+  }
+  .support-section h2:first-child {
+    margin-top: 0;
   }
 
   th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; }
@@ -106,18 +121,6 @@
   <table class="meta-table">
     <tr><th>Отчетный период</th><td>{{ start_date }} — {{ end_date }} ({{ period }})</td></tr>
     <tr><th>Продукты</th><td>{% for p in products %}{{ p.title }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
-    <tr><th>Сводка по категориям</th><td>
-      <ul>
-      {% for p in products %}
-        {% for m in p.lines %}
-        <li>{{ p.title }} {{ m.line }}.x — открыто: <strong>{{ m.open_count }}</strong>, закрыто: <strong>{{ m.closed_count }}</strong>, макс. риск: <span class="badge {{ m.max_badge }}">{{ m.max_severity }}</span></li>
-        {% endfor %}
-        {% if p.has_unassigned %}
-        <li>{{ p.title }} Other (линия не определена) — открыто: <strong>{{ p.unassigned_open|length }}</strong>, закрыто: <strong>{{ p.unassigned_closed|length }}</strong>, макс. риск: <span class="badge {{ p.unassigned_max_badge }}">{{ p.unassigned_max_severity }}</span></li>
-        {% endif %}
-      {% endfor %}
-      </ul>
-    </td></tr>
     <tr><th>Уровень критичности</th><td><span class="badge {{ max_badge }}">{{ max_severity }}</span></td></tr>
     <tr><th>Сгенерировано</th><td>{{ generated_at }}</td></tr>
   </table>
@@ -139,7 +142,7 @@
         <tr>
           <td><strong>{{ p.title }}</strong></td>
           <td>{{ m.line }}.x</td>
-          <td>{{ m.latest_version }}</td>
+          <td>{{ m.latest_version_label }}</td>
           <td>{{ m.open_count }}</td>
           <td>{{ m.closed_count }}</td>
           <td><span class="badge {{ m.max_badge }}">{{ m.max_severity }}</span></td>
@@ -158,6 +161,40 @@
       {% endfor %}
     </tbody>
   </table>
+
+  <section class="landscape-section">
+    <h3>Сводка по категориям</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 40%;">Категория</th>
+          <th style="width: 20%;">Открыто</th>
+          <th style="width: 20%;">Закрыто</th>
+          <th style="width: 20%;">Макс. критичность</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in products %}
+          {% for m in p.lines %}
+          <tr>
+            <td><strong>{{ p.title }} {{ m.line }}.x</strong></td>
+            <td>{{ m.open_count }}</td>
+            <td>{{ m.closed_count }}</td>
+            <td><span class="badge {{ m.max_badge }}">{{ m.max_severity }}</span></td>
+          </tr>
+          {% endfor %}
+          {% if p.has_unassigned %}
+          <tr>
+            <td><strong>{{ p.title }} Other (линия не определена)</strong></td>
+            <td>{{ p.unassigned_open|length }}</td>
+            <td>{{ p.unassigned_closed|length }}</td>
+            <td><span class="badge {{ p.unassigned_max_badge }}">{{ p.unassigned_max_severity }}</span></td>
+          </tr>
+          {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
 
   <h2>2. Выпущенные релизы</h2>
   {% set ns = namespace(releases_found=false) %}
@@ -182,6 +219,7 @@
   {% endif %}
 
   {% set ns = namespace(section=2) %}
+  <section class="landscape-section support-section">
   {% for p in products %}
     {% for m in p.lines %}
       {% set ns.section = ns.section + 1 %}
@@ -199,6 +237,10 @@
         </tbody>
       </table>
     {% endfor %}
+  {% endfor %}
+  </section>
+
+  {% for p in products %}
     {% set ns.section = ns.section + 1 %}
     {{ issue_table(ns.section ~ ". " ~ p.title ~ " — открытые баги и CVE (сводно)", p.summary_open, "Открытых записей за период не найдено.") }}
     {% set ns.section = ns.section + 1 %}

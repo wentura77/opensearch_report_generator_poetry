@@ -14,8 +14,10 @@ from report_generator.github_client import GitHubClient
 from report_generator.pdf_exporter import export_pdf
 from report_generator.product_config import ProductConfig, load_products
 from report_generator.report_preset import (
+    ReportPreset,
     apply_report_preset,
     load_report_preset,
+    load_report_presets,
     select_preset_products,
 )
 from report_generator.report_service import ReportService
@@ -32,6 +34,7 @@ class CliArguments:
     Attributes:
         report: Имя preset отчёта из ``config/reports``.
         reports: Несколько имён preset для последовательной генерации.
+        list_reports: Флаг вывода списка доступных presets без генерации.
         output_dir: Переопределение каталога результатов.
         start_date: Переопределение начала периода в ISO 8601 UTC.
         end_date: Переопределение конца периода в ISO 8601 UTC.
@@ -40,6 +43,7 @@ class CliArguments:
 
     report: str | None = None
     reports: tuple[str, ...] | None = None
+    list_reports: bool = False
     output_dir: str | None = None
     start_date: str | None = None
     end_date: str | None = None
@@ -115,6 +119,11 @@ def parse_arguments(argv: Sequence[str] | None = None) -> CliArguments:
             "для каждого создаётся отдельный комплект файлов"
         ),
     )
+    report_group.add_argument(
+        "--list-reports",
+        action="store_true",
+        help="Вывести список доступных presets отчётов и выйти",
+    )
     parser.add_argument(
         "--output-dir",
         metavar="PATH",
@@ -143,6 +152,7 @@ def parse_arguments(argv: Sequence[str] | None = None) -> CliArguments:
     return CliArguments(
         report=_string_option(values.get("report")),
         reports=reports,
+        list_reports=bool(values.get("list_reports")),
         output_dir=_string_option(values.get("output_dir")),
         start_date=_string_option(values.get("start_date")),
         end_date=_string_option(values.get("end_date")),
@@ -286,6 +296,53 @@ def _load_report_products(
     return settings, products
 
 
+def _preset_selection_label(preset: ReportPreset) -> str:
+    """Формирует описание выбора продуктов preset для вывода в списке.
+
+    Args:
+        preset: Preset отчёта.
+
+    Returns:
+        Строка с ключами продуктов, группами или отметкой всех продуктов.
+    """
+    parts: list[str] = []
+    if preset.product_keys:
+        parts.append(f"products: {', '.join(preset.product_keys)}")
+    if preset.groups:
+        parts.append(f"groups: {', '.join(preset.groups)}")
+    return "; ".join(parts) if parts else "все продукты"
+
+
+def format_report_presets(presets: Sequence[ReportPreset]) -> tuple[str, ...]:
+    """Формирует строки для вывода списка доступных отчётов.
+
+    Args:
+        presets: Загруженные presets в нужном порядке.
+
+    Returns:
+        Кортеж человекочитаемых строк по одному отчёту на строку.
+    """
+    lines: list[str] = []
+    for preset in presets:
+        selection = _preset_selection_label(preset)
+        if preset.title:
+            lines.append(f"{preset.name} — {preset.title} ({selection})")
+        else:
+            lines.append(f"{preset.name} — {selection}")
+    return tuple(lines)
+
+
+def _log_report_presets() -> None:
+    """Загружает presets и выводит их список в лог."""
+    presets = load_report_presets()
+    logger.info("Доступные отчёты:")
+    if not presets:
+        logger.info(" - presets не найдены")
+        return
+    for line in format_report_presets(presets):
+        logger.info(" - %s", line)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """Запускает CLI с централизованной обработкой доменных ошибок.
 
@@ -298,6 +355,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
         arguments = parse_arguments(argv)
+        if arguments.list_reports:
+            _log_report_presets()
+            return
         base_settings = load_settings()
         for preset_name in _resolve_report_names(base_settings, arguments):
             settings, products = _load_report_products(

@@ -117,9 +117,8 @@ poetry run python generate_report.py --report etcd
 # Отчёт по группе infrastructure
 poetry run python generate_report.py --report infrastructure
 
-# Отчёт по OpenSearch и группе search (OpenSearch + Dashboards)
+# Отчёт по продуктам поиска (OpenSearch + OpenSearch Dashboards)
 poetry run python generate_report.py --report opensearch
-poetry run python generate_report.py --report search
 
 # Отчёты по продуктам баз данных
 poetry run python generate_report.py --report redis
@@ -142,7 +141,28 @@ poetry run python generate_report.py --reports default etcd infrastructure
 poetry run python generate_report.py --reports default,etcd,infrastructure
 ```
 
-Для общего отчёта по всем продуктам каталога используйте `--report default` или запуск без `--report`/`--reports`. Опции `--report` и `--reports` взаимоисключающие.
+Для общего отчёта по всем продуктам каталога используйте `--report default` или запуск без `--report`/`--reports`. Опции `--report`, `--reports` и `--list-reports` взаимоисключающие.
+
+### Список доступных отчётов
+
+Опция `--list-reports` выводит все presets из `config/reports/*.yaml` в алфавитном порядке с их заголовками, продуктами и группами. Настройки окружения и GitHub API при этом не используются:
+
+```bash
+poetry run python generate_report.py --list-reports
+```
+
+Пример вывода:
+
+```text
+Доступные отчёты:
+ - arangodb — Отчёт по ArangoDB (products: arangodb)
+ - default — все продукты
+ - etcd — Отчёт по ETCD (products: etcd)
+ - infrastructure — Отчёт по инфраструктурным продуктам (groups: infrastructure)
+ - opensearch — Отчёт по OpenSearch (groups: search)
+ - redis — Отчёт по Redis (products: redis)
+ - scylla — Отчёт по ScyllaDB (products: scylla)
+```
 
 Переопределения на лету имеют приоритет над preset:
 
@@ -199,7 +219,7 @@ poetry run python generate_report.py \
 - `generate_report.py` — точка входа (`report_generator.cli.main`).
 - `config.py` — загрузка `.env`/окружения в `Settings` и валидация глобальных настроек.
 - `products.d/` — каталог продуктов: один YAML-файл на продукт.
-- `config/reports/` — presets отчётов (`default.yaml`, `etcd.yaml`, `infrastructure.yaml`, `opensearch.yaml`, `search.yaml`, `redis.yaml`, `scylla.yaml`, `arangodb.yaml`).
+- `config/reports/` — presets отчётов (`default.yaml`, `etcd.yaml`, `infrastructure.yaml`, `opensearch.yaml`, `redis.yaml`, `scylla.yaml`, `arangodb.yaml`).
 - `report_generator/product_config.py` — загрузка и валидация каталога или файла продукта.
 - `report_generator/report_preset.py` — загрузка presets, выбор продуктов по ключам и группам.
 - `report_generator/models.py` — доменные модели и DTO (продукты, линии версий, релизы, issues/advisories).
