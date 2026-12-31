@@ -92,13 +92,27 @@ def test_load_products_reads_repo_catalog_products_d() -> None:
     products = load_products(settings)
     by_key = {product.key: product for product in products}
     assert settings.products_file == "products.d"
-    assert set(by_key) == {"opensearch", "dashboards", "etcd"}
+    assert set(by_key) == {
+        "opensearch",
+        "dashboards",
+        "etcd",
+        "redis",
+        "scylla",
+        "arangodb",
+    }
     assert by_key["opensearch"].group == "search"
     assert by_key["dashboards"].owner == "search-team"
+    assert by_key["dashboards"].line_map()["3"].initial_latest == "3.10.0"
     assert by_key["etcd"].group == "infrastructure"
     assert by_key["etcd"].owner == "platform-team"
     assert [line.line for line in by_key["etcd"].lines] == ["3.5", "3.6"]
     assert by_key["etcd"].line_map()["3.6"].initial_latest == "3.6.18"
+    for key in ("redis", "scylla", "arangodb"):
+        assert by_key[key].group == "databases"
+        assert by_key[key].owner == "platform-team"
+    assert by_key["redis"].line_map()["8.12"].initial_latest == "8.12.2"
+    assert by_key["scylla"].line_map()["2026.4"].initial_latest == "2026.4.2"
+    assert by_key["arangodb"].line_map()["4.0"].initial_latest == "4.0.0"
 
 
 def test_parse_product_document_supports_defaults_and_minor_lines() -> None:

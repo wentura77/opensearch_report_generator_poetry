@@ -1,0 +1,4 @@
+title: "Отчёт по ArangoDB"
+products:
+  - arangodb
+output_dir: output/arangodb

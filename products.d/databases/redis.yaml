@@ -1,0 +1,41 @@
+key: redis
+title: Redis
+group: databases
+owner: platform-team
+sheet_prefix: Redis
+release_repos:
+  - redis/redis
+tracking_repo: redis/redis
+lines:
+  "7.2":
+    initial_latest: "7.2.17"
+    used_versions: ["7.2"]
+    support_note: "Поддержка ветки 7.2."
+  "7.4":
+    initial_latest: "7.4.12"
+    used_versions: ["7.4"]
+    support_note: "Поддержка ветки 7.4."
+  "8.2":
+    initial_latest: "8.2.13"
+    used_versions: ["8.2"]
+    support_note: "Поддержка ветки 8.2."
+  "8.4":
+    initial_latest: "8.4.10"
+    used_versions: ["8.4"]
+    support_note: "Поддержка ветки 8.4."
+  "8.6":
+    initial_latest: "8.6.10"
+    used_versions: ["8.6"]
+    support_note: "Поддержка ветки 8.6."
+  "8.8":
+    initial_latest: "8.8.6"
+    used_versions: ["8.8"]
+    support_note: "Поддержка ветки 8.8."
+  "8.10":
+    initial_latest: "8.10.5"
+    used_versions: ["8.10"]
+    support_note: "Поддержка ветки 8.10."
+  "8.12":
+    initial_latest: "8.12.2"
+    used_versions: ["8.12"]
+    support_note: "Получает все актуальные патчи."

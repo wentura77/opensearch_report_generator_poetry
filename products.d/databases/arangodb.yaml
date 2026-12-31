@@ -1,0 +1,17 @@
+key: arangodb
+title: ArangoDB
+group: databases
+owner: platform-team
+sheet_prefix: ArangoDB
+release_repos:
+  - arangodb/arangodb
+tracking_repo: arangodb/arangodb
+lines:
+  "3.12":
+    initial_latest: "3.12.15"
+    used_versions: ["3.12"]
+    support_note: "LTS-ветка 3.12."
+  "4.0":
+    initial_latest: "4.0.0"
+    used_versions: ["4.0"]
+    support_note: "Получает все актуальные патчи."

@@ -1,0 +1,4 @@
+title: "Отчёт по Redis"
+products:
+  - redis
+output_dir: output/redis

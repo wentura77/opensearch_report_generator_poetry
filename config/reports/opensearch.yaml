@@ -1,0 +1,4 @@
+title: "Отчёт по OpenSearch"
+products:
+  - opensearch
+output_dir: output/opensearch

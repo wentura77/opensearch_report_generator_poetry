@@ -12,6 +12,6 @@ lines:
     used_versions: ["2.15", "2.19"]
     support_note: "Поддержка продлится до выхода OpenSearch 4.0."
   "3":
-    initial_latest: "3.10.1"
+    initial_latest: "3.10.0"
     used_versions: ["3.0", "3.3", "3.10"]
     support_note: "Получает все актуальные патчи."

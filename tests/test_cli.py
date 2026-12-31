@@ -348,6 +348,9 @@ def test_main_generates_multiple_reports_at_once(
     assert general_settings.output_dir == "output"
     assert [product.key for product in general_products] == [
         "dashboards",
+        "arangodb",
+        "redis",
+        "scylla",
         "etcd",
         "opensearch",
     ]

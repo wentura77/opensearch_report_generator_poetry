@@ -27,7 +27,7 @@ def load_catalog_products() -> tuple[ProductConfig, ...]:
 
 
 def test_load_report_preset_reads_repo_presets() -> None:
-    """Проверяет загрузку реальных presets default, etcd и infrastructure."""
+    """Проверяет загрузку реальных presets каталога config/reports."""
     default = load_report_preset("default")
     assert default.products_dir == "products.d"
     assert default.product_keys == ()
@@ -43,6 +43,32 @@ def test_load_report_preset_reads_repo_presets() -> None:
     infrastructure = load_report_preset("infrastructure")
     assert infrastructure.groups == ("infrastructure",)
     assert infrastructure.product_keys == ()
+
+    redis = load_report_preset("redis")
+    assert redis.title == "Отчёт по Redis"
+    assert redis.output_dir == "output/redis"
+    assert redis.product_keys == ("redis",)
+
+    scylla = load_report_preset("scylla")
+    assert scylla.title == "Отчёт по ScyllaDB"
+    assert scylla.output_dir == "output/scylla"
+    assert scylla.product_keys == ("scylla",)
+
+    arangodb = load_report_preset("arangodb")
+    assert arangodb.title == "Отчёт по ArangoDB"
+    assert arangodb.output_dir == "output/arangodb"
+    assert arangodb.product_keys == ("arangodb",)
+
+    opensearch = load_report_preset("opensearch")
+    assert opensearch.title == "Отчёт по OpenSearch"
+    assert opensearch.output_dir == "output/opensearch"
+    assert opensearch.product_keys == ("opensearch",)
+
+    search = load_report_preset("search")
+    assert search.title == "Отчёт по продуктам поиска"
+    assert search.output_dir == "output/search"
+    assert search.groups == ("search",)
+    assert search.product_keys == ()
 
 
 def test_parse_report_preset_supports_optional_fields() -> None:

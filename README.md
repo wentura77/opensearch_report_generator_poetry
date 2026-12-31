@@ -71,7 +71,7 @@ PRODUCTS_FILE=products.d
 PRODUCTS_FILE=products.d/infrastructure/etcd.yaml
 ```
 
-В репозитории уже есть примеры каталога: `products.d/opensearch.yaml`, `products.d/dashboards.yaml` и `products.d/infrastructure/etcd.yaml`.
+В репозитории уже есть примеры каталога: `products.d/opensearch.yaml`, `products.d/dashboards.yaml`, `products.d/infrastructure/etcd.yaml`, `products.d/databases/redis.yaml`, `products.d/databases/scylla.yaml` и `products.d/databases/arangodb.yaml`.
 
 Валидация проверяет уникальность `key` и `sheet_prefix`, формат `owner/repo`, вхождение `tracking_repo` в `release_repos`, формат и непересечение линий, соответствие `initial_latest`/`used_versions` своей линии, формат `group`, а также длину (не более 31 символа) и уникальность имён листов Excel.
 
@@ -116,6 +116,15 @@ poetry run python generate_report.py --report etcd
 
 # Отчёт по группе infrastructure
 poetry run python generate_report.py --report infrastructure
+
+# Отчёт по OpenSearch и группе search (OpenSearch + Dashboards)
+poetry run python generate_report.py --report opensearch
+poetry run python generate_report.py --report search
+
+# Отчёты по продуктам баз данных
+poetry run python generate_report.py --report redis
+poetry run python generate_report.py --report scylla
+poetry run python generate_report.py --report arangodb
 ```
 
 Preset можно выбрать и переменной окружения `REPORT_PRESET`:
@@ -190,7 +199,7 @@ poetry run python generate_report.py \
 - `generate_report.py` — точка входа (`report_generator.cli.main`).
 - `config.py` — загрузка `.env`/окружения в `Settings` и валидация глобальных настроек.
 - `products.d/` — каталог продуктов: один YAML-файл на продукт.
-- `config/reports/` — presets отчётов (`default.yaml`, `etcd.yaml`, `infrastructure.yaml`).
+- `config/reports/` — presets отчётов (`default.yaml`, `etcd.yaml`, `infrastructure.yaml`, `opensearch.yaml`, `search.yaml`, `redis.yaml`, `scylla.yaml`, `arangodb.yaml`).
 - `report_generator/product_config.py` — загрузка и валидация каталога или файла продукта.
 - `report_generator/report_preset.py` — загрузка presets, выбор продуктов по ключам и группам.
 - `report_generator/models.py` — доменные модели и DTO (продукты, линии версий, релизы, issues/advisories).
