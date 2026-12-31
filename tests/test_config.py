@@ -1,25 +1,33 @@
+from dataclasses import replace
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import cast
 
 import pytest
+import yaml
 
 import config
 from report_generator.errors import ConfigError
 
 
-def test_env_helpers_parse_values() -> None:
-    env = {
-        "BOOL_TRUE": "yes",
-        "BOOL_FALSE": "off",
-        "INT": "42",
-        "FLOAT": "0.5",
-    }
-    assert config._env_bool(env, "BOOL_TRUE", False) is True
-    assert config._env_bool(env, "BOOL_FALSE", True) is False
-    assert config._env_bool({}, "MISSING", True) is True
-    assert config._env_int(env, "INT", 1) == 42
-    assert config._env_float(env, "FLOAT", 1.0) == 0.5
-    assert config._env_int({"INT": "bad"}, "INT", 1) == 1
-    assert config._env_float({"FLOAT": "bad"}, "FLOAT", 1.0) == 1.0
+def _write_settings(tmp_path: Path, overrides: dict[str, dict[str, object]]) -> Path:
+    """Создаёт временный settings.yaml на основе настроек по умолчанию.
+
+    Args:
+        tmp_path: Временный каталог теста.
+        overrides: Переопределения секций YAML.
+
+    Returns:
+        Путь к созданному файлу.
+    """
+    raw = yaml.safe_load(config.DEFAULT_SETTINGS_PATH.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    data = cast(dict[str, dict[str, object]], raw)
+    for section, values in overrides.items():
+        data.setdefault(section, {}).update(values)
+    path = tmp_path / "settings.yaml"
+    path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    return path
 
 
 def test_parse_iso_utc_handles_naive_and_zulu() -> None:
@@ -37,7 +45,7 @@ def test_get_previous_month_range_uses_previous_calendar_month() -> None:
     assert label == "Декабрь 2025"
 
 
-def test_load_settings_parses_env_and_defaults() -> None:
+def test_load_settings_parses_yaml_defaults() -> None:
     settings = config.load_settings({})
     assert settings.start_dt == datetime(2026, 12, 1, tzinfo=timezone.utc)
     assert settings.end_dt.microsecond == 999999
@@ -47,43 +55,84 @@ def test_load_settings_parses_env_and_defaults() -> None:
     assert settings.enable_auto_translate is True
 
 
-def test_load_settings_reads_custom_global_values() -> None:
-    settings = config.load_settings(
+def test_load_settings_reads_custom_values_from_yaml(tmp_path: Path) -> None:
+    path = _write_settings(
+        tmp_path,
         {
-            "PRODUCTS_FILE": "custom.yaml",
-            "REPORT_TITLE": "Свой отчёт",
-            "MAX_ISSUES_PER_TAB": "10",
-            "MAX_WORKERS": "4",
-            "TRANSLATE_WORKERS": "2",
-            "REQUEST_TIMEOUT": "30",
-        }
+            "report": {
+                "title": "Свой отчёт",
+                "preset": " etcd ",
+                "products_file": "custom.yaml",
+                "max_issues_per_tab": 10,
+                "output_dir": "custom/output",
+            },
+            "translation": {
+                "enabled": False,
+                "request_delay": 0.5,
+                "workers": 2,
+            },
+            "github": {"max_workers": 4, "timeout": 30},
+        },
     )
-    assert settings.products_file == "custom.yaml"
+    settings = config.load_settings({}, path)
     assert settings.report_title == "Свой отчёт"
+    assert settings.report_preset == "etcd"
+    assert settings.products_file == "custom.yaml"
     assert settings.max_issues_per_tab == 10
-    assert settings.max_workers == 4
+    assert settings.output_dir == "custom/output"
+    assert settings.enable_auto_translate is False
+    assert settings.translate_request_delay == 0.5
     assert settings.translate_workers == 2
+    assert settings.max_workers == 4
     assert settings.request_timeout == 30
 
 
-def test_load_settings_rejects_bad_dates() -> None:
-    with pytest.raises(ConfigError):
-        config.load_settings({"START_DATE": "not-a-date"})
+def test_load_settings_uses_previous_month_when_enabled(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, {"period": {"auto_previous_month": True}})
+    settings = config.load_settings({}, path)
+    assert settings.start_dt < settings.end_dt
+    assert settings.report_period_label
+
+
+def test_load_settings_reads_only_github_token_from_env() -> None:
+    settings = config.load_settings(
+        {
+            "GITHUB_TOKEN": "test-token",
+            "PRODUCTS_FILE": "ignored.yaml",
+            "REPORT_TITLE": "Игнорируется",
+            "OUTPUT_DIR": "ignored",
+            "MAX_ISSUES_PER_TAB": "999",
+            "START_DATE": "not-a-date",
+        }
+    )
+    assert settings.github_token == "test-token"
+    assert settings.products_file == "products.d"
+    assert settings.report_title == "Бюллетень безопасности и релизов продуктов"
+    assert settings.output_dir == "output"
+    assert settings.max_issues_per_tab == 25
+    assert settings.start_date == "2026-12-01T00:00:00Z"
+
+
+def test_load_settings_rejects_bad_dates(tmp_path: Path) -> None:
+    path = _write_settings(tmp_path, {"period": {"start_date": "not-a-date"}})
+    with pytest.raises(ConfigError, match="START_DATE/END_DATE"):
+        config.load_settings({}, path)
 
 
 def test_validate_settings_reports_all_errors() -> None:
-    settings = config.load_settings(
-        {
-            "START_DATE": "2026-12-31T00:00:00Z",
-            "END_DATE": "2026-12-01T00:00:00Z",
-            "MAX_ISSUES_PER_TAB": "0",
-            "TRANSLATE_REQUEST_DELAY": "-1",
-            "MAX_WORKERS": "0",
-            "TRANSLATE_WORKERS": "0",
-            "REQUEST_TIMEOUT": "0",
-            "PRODUCTS_FILE": " ",
-            "REPORT_TITLE": " ",
-        }
+    settings = replace(
+        config.load_settings({}),
+        start_date="2026-12-31T00:00:00Z",
+        end_date="2026-12-01T00:00:00Z",
+        start_dt=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        end_dt=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        max_issues_per_tab=0,
+        translate_request_delay=-1.0,
+        max_workers=0,
+        translate_workers=0,
+        request_timeout=0,
+        products_file=" ",
+        report_title=" ",
     )
     with pytest.raises(ConfigError) as exc_info:
         config.validate_settings(settings)
@@ -105,10 +154,10 @@ def test_validate_settings_accepts_valid_settings() -> None:
     config.validate_settings(config.load_settings({}))
 
 
-def test_load_settings_reads_report_preset() -> None:
-    """Проверяет чтение имени preset из окружения."""
-    settings = config.load_settings({"REPORT_PRESET": " etcd "})
-    assert settings.report_preset == "etcd"
+def test_load_settings_reads_report_preset(tmp_path: Path) -> None:
+    """Проверяет чтение имени preset из YAML-настроек."""
+    path = _write_settings(tmp_path, {"report": {"preset": " etcd "}})
+    assert config.load_settings({}, path).report_preset == "etcd"
     assert config.load_settings({}).report_preset == ""
 
 
@@ -150,11 +199,10 @@ def test_apply_period_overrides_rejects_bad_date() -> None:
 
 def test_validate_settings_rejects_empty_label_and_output_dir() -> None:
     """Проверяет запрет пустых подписи периода и каталога результатов."""
-    settings = config.load_settings(
-        {
-            "REPORT_PERIOD_LABEL": " ",
-            "OUTPUT_DIR": " ",
-        }
+    settings = replace(
+        config.load_settings({}),
+        report_period_label=" ",
+        output_dir=" ",
     )
     with pytest.raises(ConfigError) as exc_info:
         config.validate_settings(settings)

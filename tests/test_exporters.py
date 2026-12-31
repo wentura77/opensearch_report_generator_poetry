@@ -16,9 +16,6 @@ from report_generator.models import (
 )
 from report_generator.pdf_exporter import export_pdf, render_report_html
 
-BASE_ENV = {
-    "PRODUCTS_FILE": "products.d",
-}
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 
 
@@ -119,7 +116,7 @@ def make_data() -> ReportData:
 
 
 def test_render_html_escapes_untrusted_titles_and_urls() -> None:
-    settings = config.load_settings(BASE_ENV)
+    settings = config.load_settings({})
     html = render_report_html(make_data(), settings, TEMPLATES_DIR, generated_at="2026-12-29 00:00 UTC")
     assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; bug" in html
     assert "<script>alert(1)</script>" not in html
@@ -133,7 +130,7 @@ def test_render_html_escapes_untrusted_titles_and_urls() -> None:
 
 
 def test_render_html_uses_landscape_page_for_category_summary() -> None:
-    settings = config.load_settings(BASE_ENV)
+    settings = config.load_settings({})
     html = render_report_html(make_data(), settings, TEMPLATES_DIR, generated_at="2026-12-29 00:00 UTC")
     assert "@page landscape" in html
     assert 'class="landscape-section"' in html
@@ -142,7 +139,7 @@ def test_render_html_uses_landscape_page_for_category_summary() -> None:
 
 
 def test_render_html_groups_support_tables_in_landscape_section() -> None:
-    settings = config.load_settings(BASE_ENV)
+    settings = config.load_settings({})
     html = render_report_html(make_data(), settings, TEMPLATES_DIR, generated_at="2026-12-29 00:00 UTC")
     start = html.index('class="landscape-section support-section"')
     end = html.index("</section>", start)
@@ -156,7 +153,7 @@ def test_render_html_groups_support_tables_in_landscape_section() -> None:
 
 
 def test_export_excel_creates_summary_sheets_and_rows(tmp_path: Path) -> None:
-    settings = config.load_settings(BASE_ENV)
+    settings = config.load_settings({})
     xlsx_path = tmp_path / "report.xlsx"
     export_excel(xlsx_path, make_data(), settings)
 
@@ -199,7 +196,7 @@ def test_export_excel_creates_summary_sheets_and_rows(tmp_path: Path) -> None:
 
 
 def test_export_excel_handles_empty_releases(tmp_path: Path) -> None:
-    settings = config.load_settings(BASE_ENV)
+    settings = config.load_settings({})
     empty = ReportData(
         products=[
             ProductReport(
@@ -219,7 +216,7 @@ def test_export_excel_handles_empty_releases(tmp_path: Path) -> None:
 
 
 def test_export_pdf_creates_non_empty_pdf(tmp_path: Path) -> None:
-    settings = config.load_settings(BASE_ENV)
+    settings = config.load_settings({})
     html_path = tmp_path / "report.html"
     pdf_path = tmp_path / "report.pdf"
     export_pdf(html_path, pdf_path, make_data(), settings, TEMPLATES_DIR)
@@ -235,7 +232,7 @@ def test_export_pdf_creates_non_empty_pdf(tmp_path: Path) -> None:
 
 
 def test_render_html_displays_minor_line_labels() -> None:
-    settings = config.load_settings(BASE_ENV)
+    settings = config.load_settings({})
     item = IssueItem(
         "#10",
         "etcd",

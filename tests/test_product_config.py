@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from typing import TypedDict
 
@@ -270,7 +271,7 @@ lines:
     )
     (family / ".hidden.yaml").write_text("not: [valid", encoding="utf-8")
     (family / "notes.txt").write_text("ignored", encoding="utf-8")
-    settings = config.load_settings({"PRODUCTS_FILE": str(family)})
+    settings = replace(config.load_settings({}), products_file=str(family))
     products = load_products(settings)
     assert [product.key for product in products] == ["alpha", "beta"]
     assert products[0].owner == "team-a"
@@ -293,7 +294,7 @@ lines:
 """,
         encoding="utf-8",
     )
-    settings = config.load_settings({"PRODUCTS_FILE": str(path)})
+    settings = replace(config.load_settings({}), products_file=str(path))
     products = load_products(settings)
     assert [product.key for product in products] == ["single"]
     assert products[0].sheet_prefix == "Single"
@@ -303,14 +304,17 @@ def test_load_products_rejects_broken_yaml(tmp_path: Path) -> None:
     """Проверяет ошибку синтаксиса YAML при загрузке файла."""
     path = tmp_path / "broken.yaml"
     path.write_text("key: [", encoding="utf-8")
-    settings = config.load_settings({"PRODUCTS_FILE": str(path)})
+    settings = replace(config.load_settings({}), products_file=str(path))
     with pytest.raises(ConfigError, match="Некорректный YAML"):
         load_products(settings)
 
 
 def test_load_products_missing_path_raises(tmp_path: Path) -> None:
     """Проверяет ошибку при отсутствии каталога или файла продуктов."""
-    settings = config.load_settings({"PRODUCTS_FILE": str(tmp_path / "missing")})
+    settings = replace(
+        config.load_settings({}),
+        products_file=str(tmp_path / "missing"),
+    )
     with pytest.raises(ConfigError, match="Не найден путь к продуктам"):
         load_products(settings)
 

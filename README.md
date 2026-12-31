@@ -4,7 +4,7 @@
 
 ## Что генерирует скрипт
 
-При запуске в папке `output/` (или в каталоге из `OUTPUT_DIR`/preset) создаются:
+При запуске в папке `output/` (или в каталоге из `config/settings.yaml`/preset) создаются:
 
 1. **Excel-книга (`.xlsx`)** с динамической структурой:
    - `Overview` — сводка по продуктам и линиям версий, матрица поддержки версий;
@@ -22,7 +22,7 @@
 - `config/report_texts.yaml` — имена листов Excel, заголовки таблиц и подписи (`Other`, пустые значения, названия колонок Open/Closed);
 - `templates/report_template.html` — HTML-шаблон PDF.
 
-В `.env` достаточно указать `GITHUB_TOKEN`. Остальные переменные окружения из раздела «Установка и запуск» поддерживаются как необязательные переопределения значений из `config/settings.yaml` для обратной совместимости. Новые параметры путей, стилей, текстов и правил задаются в YAML-файлах.
+В `.env` указывается только `GITHUB_TOKEN`. Остальные настройки задаются в YAML-файлах (`config/settings.yaml`, `config/reports/*.yaml`, `products.d/**/*.yaml`) и аргументами CLI. Переопределение настроек через переменные окружения не поддерживается.
 
 ## Каталог продуктов
 
@@ -73,14 +73,14 @@ lines:
 
 В одном продукте нельзя одновременно задавать пересекающиеся линии (например, `"3"` и `"3.5"`).
 
-Переменная `PRODUCTS_FILE` может указывать на каталог продуктов или на отдельный YAML-файл одного продукта:
+Параметр `report.products_file` в `config/settings.yaml` может указывать на каталог продуктов или на отдельный YAML-файл одного продукта:
 
-```env
-# Каталог продуктов (по умолчанию)
-PRODUCTS_FILE=products.d
-
-# Или отдельный файл одного продукта
-PRODUCTS_FILE=products.d/infrastructure/etcd.yaml
+```yaml
+report:
+  # Каталог продуктов (по умолчанию)
+  products_file: "products.d"
+  # Или отдельный файл одного продукта
+  # products_file: "products.d/infrastructure/etcd.yaml"
 ```
 
 В репозитории уже есть примеры каталога: `products.d/opensearch.yaml`, `products.d/dashboards.yaml`, `products.d/infrastructure/etcd.yaml`, `products.d/databases/redis.yaml`, `products.d/databases/scylla.yaml` и `products.d/databases/arangodb.yaml`.
@@ -138,11 +138,14 @@ poetry run python generate_report.py --report scylla
 poetry run python generate_report.py --report arangodb
 ```
 
-Preset можно выбрать и переменной окружения `REPORT_PRESET`:
+Preset по умолчанию можно задать в `config/settings.yaml` параметром `report.preset`:
 
-```env
-REPORT_PRESET=etcd
+```yaml
+report:
+  preset: "etcd"
 ```
+
+Аргумент CLI `--report` имеет приоритет над значением из настроек.
 
 ### Несколько отчётов за один запуск
 
@@ -157,7 +160,7 @@ poetry run python generate_report.py --reports default,etcd,infrastructure
 
 ### Список доступных отчётов
 
-Опция `--list-reports` выводит все presets из `config/reports/*.yaml` в алфавитном порядке с их заголовками, продуктами и группами. Настройки окружения и GitHub API при этом не используются:
+Опция `--list-reports` выводит все presets из `config/reports/*.yaml` в алфавитном порядке с их заголовками, продуктами и группами. Генерация отчёта и GitHub API при этом не используются:
 
 ```bash
 poetry run python generate_report.py --list-reports
@@ -207,9 +210,7 @@ poetry run python generate_report.py \
    ```env
    GITHUB_TOKEN=...
    ```
-   `GITHUB_TOKEN` рекомендуется для увеличения лимита GitHub API до 5000 запросов/час. Остальные настройки по умолчанию находятся в `config/settings.yaml` и других YAML-файлах из раздела «Конфигурационные файлы».
-
-   Для обратной совместимости сохраняется переопределение через окружение переменных `AUTO_PREVIOUS_MONTH`, `START_DATE`, `END_DATE`, `REPORT_PERIOD_LABEL`, `REPORT_TITLE`, `PRODUCTS_FILE`, `REPORT_PRESET`, `ENABLE_AUTO_TRANSLATE`, `TRANSLATE_REQUEST_DELAY`, `OUTPUT_DIR`, `MAX_ISSUES_PER_TAB`, `MAX_WORKERS`, `TRANSLATE_WORKERS`, `REQUEST_TIMEOUT`. Переменные окружения имеют приоритет над YAML и `.env`.
+   `GITHUB_TOKEN` рекомендуется для увеличения лимита GitHub API до 5000 запросов/час. Остальные настройки находятся в `config/settings.yaml` и других YAML-файлах из раздела «Конфигурационные файлы»; переменные окружения для их переопределения не используются.
 
 3. Запустите генерацию отчёта:
    ```bash
@@ -218,28 +219,81 @@ poetry run python generate_report.py \
 
 ## Структура проекта
 
-- `generate_report.py` — точка входа (`report_generator.cli.main`).
-- `config.py` — загрузка `config/settings.yaml` с необязательными переопределениями из `.env`/окружения в `Settings` и валидация глобальных настроек.
-- `config/settings.yaml` — значения по умолчанию запуска, путей, GitHub API и переводчика.
-- `config/report_rules.yaml` — бизнес-правила и текстовые шаблоны отчёта.
-- `config/report_style.yaml` — стили и ширины Excel.
-- `config/report_texts.yaml` — имена листов, заголовки и подписи Excel.
-- `products.d/` — каталог продуктов: один YAML-файл на продукт.
-- `config/reports/` — presets отчётов (`default.yaml`, `etcd.yaml`, `infrastructure.yaml`, `opensearch.yaml`, `redis.yaml`, `scylla.yaml`, `arangodb.yaml`).
-- `report_generator/product_config.py` — загрузка и валидация каталога или файла продукта.
-- `report_generator/report_preset.py` — загрузка presets, выбор продуктов по ключам и группам.
-- `report_generator/models.py` — доменные модели и DTO (продукты, линии версий, релизы, issues/advisories).
-- `report_generator/line_detection.py` — определение линий версий для релизов, issues и advisories.
-- `report_generator/github_client.py` — клиент GitHub API (пагинация, ретраи, rate limit).
-- `report_generator/translator.py` — потокобезопасный переводчик с кэшем и троттлингом.
-- `report_generator/report_service.py` — кэширующий сбор данных по репозиториям и формирование многопродуктового отчёта.
-- `report_generator/report_rules.py` — типизированная загрузка `config/report_rules.yaml`.
-- `report_generator/report_style.py` — типизированная загрузка `config/report_style.yaml`.
-- `report_generator/report_texts.py` — типизированная загрузка `config/report_texts.yaml`.
-- `report_generator/yaml_config.py` — общие помощники загрузки и валидации YAML.
-- `report_generator/excel_exporter.py`, `pdf_exporter.py` — экспорт в Excel/PDF.
-- `report_generator/errors.py` — иерархия доменных ошибок.
-- `templates/report_template.html` — HTML-шаблон PDF.
+```text
+opensearch_report_generator_poetry/
+|-- generate_report.py                  # Точка входа CLI
+|-- config.py                           # Загрузка настроек из YAML и GITHUB_TOKEN из окружения
+|-- pyproject.toml                      # Зависимости, Poetry, pytest/ruff/mypy/interrogate
+|-- poetry.lock
+|-- README.md
+|-- LICENSE
+|-- .env.example                        # Пример окружения (GITHUB_TOKEN)
+|
+|-- config/
+|   |-- settings.yaml                   # Настройки запуска, путей, GitHub, переводчика
+|   |-- report_rules.yaml               # Бизнес-правила и текстовые шаблоны отчёта
+|   |-- report_style.yaml               # Стили Excel: шрифты, цвета, ширины
+|   |-- report_texts.yaml               # Листы, заголовки и подписи Excel
+|   `-- reports/                        # Presets отчётов
+|       |-- default.yaml
+|       |-- etcd.yaml
+|       |-- infrastructure.yaml
+|       |-- opensearch.yaml
+|       |-- redis.yaml
+|       |-- scylla.yaml
+|       `-- arangodb.yaml
+|
+|-- products.d/                         # Каталог продуктов (YAML на продукт)
+|   |-- opensearch.yaml
+|   |-- dashboards.yaml
+|   |-- infrastructure/
+|   |   `-- etcd.yaml
+|   `-- databases/
+|       |-- redis.yaml
+|       |-- scylla.yaml
+|       `-- arangodb.yaml
+|
+|-- templates/
+|   `-- report_template.html            # HTML/Jinja2 шаблон PDF
+|
+|-- report_generator/
+|   |-- __init__.py
+|   |-- cli.py                          # CLI: разбор аргументов, запуск отчётов
+|   |-- errors.py                       # Доменные исключения
+|   |-- models.py                       # Доменные модели и DTO
+|   |-- product_config.py               # Загрузка и валидация каталога продуктов
+|   |-- report_preset.py                # Загрузка presets и выбор продуктов
+|   |-- line_detection.py               # Определение линий версий
+|   |-- github_client.py                # Клиент GitHub API: пагинация, ретраи, rate limit
+|   |-- translator.py                   # Потокобезопасный переводчик с кэшем
+|   |-- report_service.py               # Сбор данных и формирование отчёта
+|   |-- excel_exporter.py               # Экспорт в Excel
+|   |-- pdf_exporter.py                 # Экспорт в PDF
+|   |-- report_rules.py                 # Типизированная загрузка report_rules.yaml
+|   |-- report_style.py                 # Типизированная загрузка report_style.yaml
+|   |-- report_texts.py                 # Типизированная загрузка report_texts.yaml
+|   `-- yaml_config.py                  # YamlNode и общие помощники загрузки YAML
+|
+|-- tests/
+|   |-- test_cli.py                     # CLI: аргументы, presets, запуск отчёта
+|   |-- test_config.py                  # Настройки из YAML, GITHUB_TOKEN и валидация Settings
+|   |-- test_exporters.py               # Генерация Excel и PDF, содержимое отчётов
+|   |-- test_github_client.py           # GitHub API: пагинация, ретраи, rate limit
+|   |-- test_line_detection.py          # Определение линий версий по релизам/issues
+|   |-- test_product_config.py          # Загрузка и валидация каталога продуктов
+|   |-- test_report_config.py           # Загрузка YAML-правил, стилей и текстов
+|   |-- test_report_preset.py           # Presets: выбор продуктов, групп и ошибки
+|   |-- test_report_service.py          # Сборка отчёта, классификация, локализация
+|   `-- test_translator.py              # Переводчик: кэш, повторы, троттлинг, ошибки
+|
+|-- typings/
+|   |-- deep_translator/__init__.pyi     # Заглушки типов для mypy
+|   `-- weasyprint/__init__.pyi
+|
+`-- .github/
+    `-- workflows/
+        `-- ci.yml                      # CI-пайплайн
+```
 
 ## Тесты и линтер
 

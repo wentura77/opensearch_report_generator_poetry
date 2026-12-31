@@ -170,7 +170,7 @@ def apply_cli_arguments(settings: Settings, arguments: CliArguments) -> Settings
     """Применяет CLI-переопределения к настройкам отчёта.
 
     Args:
-        settings: Настройки после учёта preset и окружения.
+        settings: Настройки после учёта preset.
         arguments: Разобранные аргументы CLI.
 
     Returns:
@@ -283,10 +283,10 @@ def _resolve_report_names(
     settings: Settings,
     arguments: CliArguments,
 ) -> tuple[str | None, ...]:
-    """Определяет список preset для запуска с учётом приоритетов CLI и env.
+    """Определяет список preset для запуска с учётом приоритетов CLI и настроек.
 
     Args:
-        settings: Настройки из окружения.
+        settings: Настройки из YAML.
         arguments: Разобранные аргументы CLI.
 
     Returns:
@@ -306,7 +306,7 @@ def _load_report_products(
     """Загружает настройки, preset и продукты с учётом приоритетов.
 
     Args:
-        settings: Настройки из окружения.
+        settings: Настройки из YAML.
         arguments: Разобранные аргументы CLI.
         preset_name: Имя preset для этого отчёта или ``None``.
 

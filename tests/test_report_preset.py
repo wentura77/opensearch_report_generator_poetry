@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,7 @@ def load_catalog_products() -> tuple[ProductConfig, ...]:
     Returns:
         Кортеж продуктов из каталога.
     """
-    settings = config.load_settings({"PRODUCTS_FILE": "products.d"})
+    settings = config.load_settings({})
     return load_products(settings)
 
 
@@ -332,12 +333,10 @@ def test_parse_report_preset_collects_validation_errors() -> None:
 
 def test_apply_report_preset_overrides_title_output_and_catalog() -> None:
     """Проверяет применение полей preset и сохранение исходных значений."""
-    settings = config.load_settings(
-        {
-            "PRODUCTS_FILE": "products.d",
-            "REPORT_TITLE": "Исходный заголовок",
-            "OUTPUT_DIR": "original",
-        }
+    settings = replace(
+        config.load_settings({}),
+        report_title="Исходный заголовок",
+        output_dir="original",
     )
     preset = load_report_preset("etcd")
     updated = apply_report_preset(settings, preset)

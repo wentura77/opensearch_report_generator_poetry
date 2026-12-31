@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
@@ -33,12 +34,14 @@ from report_generator.report_service import (
 )
 from report_generator.translator import Translator
 
-BASE_ENV = {
-    "START_DATE": "2026-12-01T00:00:00Z",
-    "END_DATE": "2026-12-31T23:59:59Z",
-    "MAX_ISSUES_PER_TAB": "10",
-    "PRODUCTS_FILE": "products.d",
-}
+
+def load_test_settings() -> config.Settings:
+    """Создаёт настройки сервиса отчёта с лимитом сводной таблицы 10.
+
+    Returns:
+        Настройки из YAML с переопределённым лимитом записей.
+    """
+    return replace(config.load_settings({}), max_issues_per_tab=10)
 
 
 def make_products() -> tuple[ProductConfig, ...]:
@@ -462,7 +465,7 @@ class FakeClient:
 
 
 def test_report_service_collects_products_lines_and_other() -> None:
-    settings = config.load_settings(BASE_ENV)
+    settings = load_test_settings()
     translator = FakeTranslator()
     data = ReportService(settings, make_products(), FakeClient(), translator).collect()
 
@@ -573,7 +576,7 @@ def test_summary_splits_mixed_advisory_status_by_line() -> None:
             self.issues[(repo, "open")] = []
             self.issues[(repo, "closed")] = []
 
-    settings = config.load_settings(BASE_ENV)
+    settings = load_test_settings()
     data = ReportService(settings, products, MixedClient(), FakeTranslator()).collect()
     product = data.products[0]
     assert [(entry.line, entry.item.id) for entry in product.summary_open] == [("3", "CVE-9")]
@@ -613,7 +616,7 @@ def test_repository_data_provider_caches_shared_repositories() -> None:
             self.issues[(shared_repo, "closed")] = []
 
     client = CountingClient()
-    settings = config.load_settings(BASE_ENV)
+    settings = load_test_settings()
     data = ReportService(settings, products, client, FakeTranslator()).collect()
     assert [product.key for product in data.products] == ["first", "second"]
     assert client.calls.count(("releases", shared_repo)) == 1
@@ -666,7 +669,7 @@ def test_report_service_handles_api_errors_gracefully() -> None:
             """
             raise GitHubApiError("boom")
 
-    settings = config.load_settings(BASE_ENV)
+    settings = load_test_settings()
     data = ReportService(settings, make_products(), FailingClient(), FakeTranslator()).collect()
     assert data.all_releases() == []
     assert data.all_items() == []
@@ -766,7 +769,7 @@ def test_report_service_splits_minor_lines_for_etcd() -> None:
             ]
             self.issues[(repo, "closed")] = []
 
-    settings = config.load_settings(BASE_ENV)
+    settings = load_test_settings()
     data = ReportService(settings, products, EtcdClient(), FakeTranslator()).collect()
     product = data.products[0]
     line35, line36 = product.lines

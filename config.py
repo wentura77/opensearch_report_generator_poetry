@@ -1,8 +1,8 @@
-"""Загрузка и валидация глобальных настроек отчёта из YAML и переменных окружения.
+"""Загрузка и валидация глобальных настроек отчёта из YAML.
 
-Значения по умолчанию вынесены в ``config/settings.yaml``. Переменные
-окружения (и ``.env``) используются только как необязательные переопределения.
-Описание продуктов и их линий версий вынесено в каталог ``products.d``.
+Все параметры вынесены в ``config/settings.yaml``. Из переменных окружения
+(и ``.env``) читается только ``GITHUB_TOKEN``. Описание продуктов и их линий
+версий вынесено в каталог ``products.d``.
 """
 
 import os
@@ -139,78 +139,6 @@ def resolve_project_path(value: str | Path) -> Path:
     return path if path.is_absolute() else PROJECT_ROOT / path
 
 
-def _env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
-    """Читает булево значение из переменных окружения.
-
-    Args:
-        env: Отображение переменных окружения.
-        name: Имя переменной.
-        default: Значение при отсутствии переменной.
-
-    Returns:
-        Истина для значений ``1``, ``true``, ``yes``, ``on``; иначе ложь.
-    """
-    value = env.get(name)
-    if value is None:
-        return default
-    return value.strip().lower() in {"1", "true", "yes", "on"}
-
-
-def _env_int(env: Mapping[str, str], name: str, default: int) -> int:
-    """Читает целое число из переменных окружения.
-
-    Args:
-        env: Отображение переменных окружения.
-        name: Имя переменной.
-        default: Значение при отсутствии или некорректном формате.
-
-    Returns:
-        Разобранное целое число или значение по умолчанию.
-    """
-    value = env.get(name)
-    if value is None:
-        return default
-    try:
-        return int(value.strip())
-    except ValueError:
-        return default
-
-
-def _env_float(env: Mapping[str, str], name: str, default: float) -> float:
-    """Читает число с плавающей точкой из переменных окружения.
-
-    Args:
-        env: Отображение переменных окружения.
-        name: Имя переменной.
-        default: Значение при отсутствии или некорректном формате.
-
-    Returns:
-        Разобранное число или значение по умолчанию.
-    """
-    value = env.get(name)
-    if value is None:
-        return default
-    try:
-        return float(value.strip())
-    except ValueError:
-        return default
-
-
-def _env_str(env: Mapping[str, str], name: str, default: str) -> str:
-    """Читает строковое значение из переменных окружения.
-
-    Args:
-        env: Отображение переменных окружения.
-        name: Имя переменной.
-        default: Значение при отсутствии переменной.
-
-    Returns:
-        Значение переменной или значение по умолчанию.
-    """
-    value = env.get(name)
-    return default if value is None else value
-
-
 def _parse_iso_utc(value: str) -> datetime:
     """Преобразует ISO 8601 строку в timezone-aware datetime в UTC.
 
@@ -258,10 +186,14 @@ def load_settings(
     env: Mapping[str, str] | None = None,
     settings_path: Path | None = None,
 ) -> Settings:
-    """Создаёт глобальные настройки из YAML-файла и переменных окружения.
+    """Создаёт глобальные настройки из YAML-файла.
+
+    Из переменных окружения читается только ``GITHUB_TOKEN``; остальные
+    параметры берутся исключительно из YAML.
 
     Args:
-        env: Отображение переменных окружения; по умолчанию ``os.environ``.
+        env: Отображение переменных окружения для чтения ``GITHUB_TOKEN``;
+            по умолчанию ``os.environ``.
         settings_path: Необязательный путь к YAML-файлу настроек.
 
     Returns:
@@ -278,29 +210,12 @@ def load_settings(
     translation = root.mapping("translation")
     github = root.mapping("github")
 
-    auto_previous_month = _env_bool(
-        source,
-        "AUTO_PREVIOUS_MONTH",
-        period.boolean("auto_previous_month"),
-    )
-    if auto_previous_month:
+    if period.boolean("auto_previous_month"):
         start_date, end_date, report_period_label = get_previous_month_range()
     else:
-        start_date = _env_str(
-            source,
-            "START_DATE",
-            period.string("start_date"),
-        )
-        end_date = _env_str(
-            source,
-            "END_DATE",
-            period.string("end_date"),
-        )
-        report_period_label = _env_str(
-            source,
-            "REPORT_PERIOD_LABEL",
-            period.string("label"),
-        )
+        start_date = period.string("start_date")
+        end_date = period.string("end_date")
+        report_period_label = period.string("label")
 
     try:
         start_dt = _parse_iso_utc(start_date)
@@ -316,57 +231,17 @@ def load_settings(
         start_dt=start_dt,
         end_dt=end_dt,
         report_period_label=report_period_label,
-        report_title=_env_str(
-            source,
-            "REPORT_TITLE",
-            report.string("title"),
-        ),
-        report_preset=_env_str(
-            source,
-            "REPORT_PRESET",
-            report.string("preset", allow_empty=True),
-        ).strip(),
+        report_title=report.string("title"),
+        report_preset=report.string("preset", allow_empty=True),
         github_token=source.get("GITHUB_TOKEN", ""),
-        products_file=_env_str(
-            source,
-            "PRODUCTS_FILE",
-            report.string("products_file"),
-        ),
-        max_issues_per_tab=_env_int(
-            source,
-            "MAX_ISSUES_PER_TAB",
-            report.integer("max_issues_per_tab"),
-        ),
-        enable_auto_translate=_env_bool(
-            source,
-            "ENABLE_AUTO_TRANSLATE",
-            translation.boolean("enabled"),
-        ),
-        translate_request_delay=_env_float(
-            source,
-            "TRANSLATE_REQUEST_DELAY",
-            translation.number("request_delay"),
-        ),
-        output_dir=_env_str(
-            source,
-            "OUTPUT_DIR",
-            report.string("output_dir"),
-        ),
-        max_workers=_env_int(
-            source,
-            "MAX_WORKERS",
-            github.integer("max_workers"),
-        ),
-        translate_workers=_env_int(
-            source,
-            "TRANSLATE_WORKERS",
-            translation.integer("workers"),
-        ),
-        request_timeout=_env_int(
-            source,
-            "REQUEST_TIMEOUT",
-            github.integer("timeout"),
-        ),
+        products_file=report.string("products_file"),
+        max_issues_per_tab=report.integer("max_issues_per_tab"),
+        enable_auto_translate=translation.boolean("enabled"),
+        translate_request_delay=translation.number("request_delay"),
+        output_dir=report.string("output_dir"),
+        max_workers=github.integer("max_workers"),
+        translate_workers=translation.integer("workers"),
+        request_timeout=github.integer("timeout"),
         reports_dir=report.string("reports_dir"),
         templates_dir=report.string("templates_dir"),
         template_name=report.string("template_name"),
@@ -397,8 +272,9 @@ def load_settings(
 def get_default_settings() -> Settings:
     """Возвращает закэшированные настройки из ``config/settings.yaml``.
 
-    Переменные окружения при этом не учитываются, чтобы значения по умолчанию
-    оставались детерминированными для клиентов и вспомогательных компонентов.
+    ``GITHUB_TOKEN`` из окружения при этом не учитывается, чтобы значения по
+    умолчанию оставались детерминированными для клиентов и вспомогательных
+    компонентов.
 
     Returns:
         Настройки со значениями по умолчанию из YAML.

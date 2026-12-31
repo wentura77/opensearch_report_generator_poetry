@@ -15,10 +15,6 @@ from report_generator.product_config import (
 )
 from report_generator.report_preset import ReportPreset
 
-BASE_ENV = {
-    "PRODUCTS_FILE": "products.d",
-}
-
 
 def make_products() -> tuple[ProductConfig, ...]:
     """Создаёт минимальную конфигурацию продукта для тестов CLI."""
@@ -36,14 +32,14 @@ def make_products() -> tuple[ProductConfig, ...]:
 
 def test_resolve_output_dir_anchors_relative_path_to_project_root() -> None:
     """Проверяет разрешение относительного пути к результатам от корня проекта."""
-    settings = config.load_settings({**BASE_ENV, "OUTPUT_DIR": "custom/output"})
+    settings = replace(config.load_settings({}), output_dir="custom/output")
     assert cli.resolve_output_dir(settings) == cli.BASE_DIR / "custom/output"
 
 
 def test_resolve_output_dir_keeps_absolute_path(tmp_path: Path) -> None:
     """Проверяет сохранение абсолютного пути к результатам."""
     absolute = tmp_path / "abs"
-    settings = config.load_settings({**BASE_ENV, "OUTPUT_DIR": str(absolute)})
+    settings = replace(config.load_settings({}), output_dir=str(absolute))
     assert cli.resolve_output_dir(settings) == absolute
 
 
@@ -52,7 +48,7 @@ def test_run_creates_outputs_and_calls_exporters(
     tmp_path: Path,
 ) -> None:
     """Проверяет полный цикл run с подменёнными клиентом, сервисом и экспортёрами."""
-    settings = replace(config.load_settings(BASE_ENV), output_dir=str(tmp_path / "out"))
+    settings = replace(config.load_settings({}), output_dir=str(tmp_path / "out"))
     products = make_products()
     events: list[tuple[object, ...]] = []
     data = ReportData()
@@ -203,7 +199,7 @@ def test_main_handles_config_error_with_exit_code(monkeypatch: pytest.MonkeyPatc
 
 def test_main_runs_with_valid_settings_and_products(monkeypatch: pytest.MonkeyPatch) -> None:
     """Проверяет успешный запуск main с валидными настройками и продуктами."""
-    settings = config.load_settings(BASE_ENV)
+    settings = config.load_settings({})
     products = make_products()
     run_calls: list[tuple[config.Settings, tuple[ProductConfig, ...]]] = []
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
@@ -250,7 +246,7 @@ def test_main_applies_etcd_preset_and_selects_product(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Проверяет запуск по preset etcd из каталога products.d."""
-    settings = config.load_settings(BASE_ENV)
+    settings = config.load_settings({})
     calls: list[tuple[config.Settings, tuple[ProductConfig, ...]]] = []
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr(
@@ -271,11 +267,14 @@ def test_main_applies_etcd_preset_and_selects_product(
     assert [product.key for product in loaded_products] == ["etcd"]
 
 
-def test_main_applies_preset_from_env_and_cli_overrides(
+def test_main_applies_preset_from_settings_and_cli_overrides(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Проверяет preset из REPORT_PRESET и приоритет CLI-переопределений."""
-    settings = config.load_settings({**BASE_ENV, "REPORT_PRESET": "infrastructure"})
+    """Проверяет preset из настроек и приоритет CLI-переопределений."""
+    settings = replace(
+        config.load_settings({}),
+        report_preset="infrastructure",
+    )
     calls: list[tuple[config.Settings, tuple[ProductConfig, ...]]] = []
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr(
@@ -311,7 +310,7 @@ def test_main_reports_unknown_preset_as_config_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Проверяет централизованную обработку неизвестного preset."""
-    settings = config.load_settings(BASE_ENV)
+    settings = config.load_settings({})
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     with pytest.raises(SystemExit) as exc_info:
         cli.main(["--report", "missing"])
@@ -439,8 +438,9 @@ def test_main_generates_multiple_reports_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Проверяет генерацию нескольких отчётов по --reports за один запуск."""
-    settings = config.load_settings(
-        {**BASE_ENV, "REPORT_PRESET": "infrastructure"}
+    settings = replace(
+        config.load_settings({}),
+        report_preset="infrastructure",
     )
     calls: list[tuple[config.Settings, tuple[ProductConfig, ...]]] = []
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
