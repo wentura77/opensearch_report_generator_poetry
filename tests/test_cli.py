@@ -7,7 +7,11 @@ import config
 from report_generator import cli
 from report_generator.errors import ConfigError
 from report_generator.models import ReportData
-from report_generator.product_config import ProductConfig, VersionLineConfig
+from report_generator.product_config import (
+    ProductConfig,
+    VersionLineConfig,
+    load_products,
+)
 
 BASE_ENV = {
     "PRODUCTS_FILE": "products.d",
@@ -342,18 +346,12 @@ def test_main_generates_multiple_reports_at_once(
 
     cli.main(["--reports", "default,etcd"])
 
+    expected_general_keys = [product.key for product in load_products(settings)]
     assert len(calls) == 2
     general_settings, general_products = calls[0]
     assert general_settings.report_title == settings.report_title
     assert general_settings.output_dir == "output"
-    assert [product.key for product in general_products] == [
-        "dashboards",
-        "arangodb",
-        "redis",
-        "scylla",
-        "etcd",
-        "opensearch",
-    ]
+    assert [product.key for product in general_products] == expected_general_keys
     etcd_settings, etcd_products = calls[1]
     assert etcd_settings.report_title == "Отчёт по ETCD"
     assert etcd_settings.output_dir == "output/etcd"

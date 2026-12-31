@@ -26,6 +26,40 @@ def load_catalog_products() -> tuple[ProductConfig, ...]:
     return load_products(settings)
 
 
+def make_test_product(key: str, group: str = "") -> ProductConfig:
+    """Создаёт минимальный продукт для проверки выбора preset.
+
+    Args:
+        key: Уникальный ключ продукта.
+        group: Необязательная группа продукта.
+
+    Returns:
+        Конфигурация продукта с одной тестовой линией версий.
+    """
+    return ProductConfig(
+        key=key,
+        title=key,
+        sheet_prefix=key,
+        release_repos=(f"owner/{key}",),
+        tracking_repo=f"owner/{key}",
+        lines=(),
+        group=group,
+    )
+
+
+def make_selectable_products() -> tuple[ProductConfig, ...]:
+    """Создаёт фиксированный набор продуктов для тестов выбора preset.
+
+    Returns:
+        Кортеж продуктов с разными группами.
+    """
+    return (
+        make_test_product("alpha", "core"),
+        make_test_product("beta", "search"),
+        make_test_product("gamma", "search"),
+    )
+
+
 def test_load_report_preset_reads_repo_presets() -> None:
     """Проверяет загрузку реальных presets каталога config/reports."""
     default = load_report_preset("default")
@@ -71,6 +105,17 @@ def test_load_report_preset_reads_repo_presets() -> None:
     assert search.product_keys == ()
 
 
+def test_repo_presets_load_and_select_products() -> None:
+    """Проверяет загрузку всех presets репозитория и выбор продуктов."""
+    products = load_catalog_products()
+    preset_paths = sorted((PROJECT_ROOT / "config" / "reports").glob("*.yaml"))
+    assert preset_paths
+    for path in preset_paths:
+        preset = load_report_preset(path.stem)
+        selected = select_preset_products(products, preset)
+        assert selected, f"Preset {path.name} не выбрал ни одного продукта"
+
+
 def test_parse_report_preset_supports_optional_fields() -> None:
     """Проверяет значения по умолчанию и пользовательский products_dir."""
     preset = parse_report_preset(
@@ -94,32 +139,33 @@ def test_parse_report_preset_supports_optional_fields() -> None:
 
 def test_select_preset_products_by_keys_keeps_explicit_order() -> None:
     """Проверяет порядок продуктов из явного списка ключей preset."""
-    products = load_catalog_products()
+    products = make_selectable_products()
     preset = ReportPreset(
         name="order",
         products_dir="products.d",
         title=None,
         output_dir=None,
-        product_keys=("dashboards", "opensearch"),
+        product_keys=("gamma", "alpha"),
         groups=(),
     )
     selected = select_preset_products(products, preset)
-    assert [product.key for product in selected] == ["dashboards", "opensearch"]
+    assert [product.key for product in selected] == ["gamma", "alpha"]
 
 
 def test_select_preset_products_by_group_and_without_filters() -> None:
     """Проверяет выбор по группе и возврат всех продуктов без фильтров."""
-    products = load_catalog_products()
-    infra = ReportPreset(
-        name="infra",
+    products = make_selectable_products()
+    search = ReportPreset(
+        name="search",
         products_dir="products.d",
         title=None,
         output_dir=None,
         product_keys=(),
-        groups=("infrastructure",),
+        groups=("search",),
     )
-    assert [product.key for product in select_preset_products(products, infra)] == [
-        "etcd"
+    assert [product.key for product in select_preset_products(products, search)] == [
+        "beta",
+        "gamma",
     ]
     all_products = ReportPreset(
         name="all",
@@ -136,26 +182,22 @@ def test_select_preset_products_by_group_and_without_filters() -> None:
 
 def test_select_preset_products_combines_keys_and_groups() -> None:
     """Проверяет объединение явных ключей и продуктов из групп без дублей."""
-    products = load_catalog_products()
+    products = make_selectable_products()
     preset = ReportPreset(
         name="mixed",
         products_dir="products.d",
         title=None,
         output_dir=None,
-        product_keys=("etcd",),
+        product_keys=("gamma",),
         groups=("search",),
     )
     selected = select_preset_products(products, preset)
-    assert [product.key for product in selected] == [
-        "etcd",
-        "dashboards",
-        "opensearch",
-    ]
+    assert [product.key for product in selected] == ["gamma", "beta"]
 
 
 def test_select_preset_products_rejects_unknown_keys_and_groups() -> None:
     """Проверяет ошибки для неизвестных ключей продуктов и групп."""
-    products = load_catalog_products()
+    products = make_selectable_products()
     bad_key = ReportPreset(
         name="bad-key",
         products_dir="products.d",

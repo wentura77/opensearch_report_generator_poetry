@@ -91,15 +91,26 @@ def test_load_products_reads_repo_catalog_products_d() -> None:
     settings = config.load_settings({})
     products = load_products(settings)
     by_key = {product.key: product for product in products}
+    catalog_dir = PROJECT_ROOT / "products.d"
+    catalog_files = [
+        path
+        for path in catalog_dir.rglob("*")
+        if path.is_file()
+        and path.suffix.lower() in {".yaml", ".yml"}
+        and not path.name.startswith(".")
+    ]
     assert settings.products_file == "products.d"
-    assert set(by_key) == {
+    assert products
+    assert len(by_key) == len(products)
+    assert len(products) == len(catalog_files)
+    assert {
         "opensearch",
         "dashboards",
         "etcd",
         "redis",
         "scylla",
         "arangodb",
-    }
+    } <= set(by_key)
     assert by_key["opensearch"].group == "search"
     assert by_key["dashboards"].owner == "search-team"
     assert by_key["dashboards"].line_map()["3"].initial_latest == "3.10.0"
