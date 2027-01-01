@@ -15,7 +15,7 @@ from config import (
     validate_settings,
 )
 from report_generator.errors import ReportError
-from report_generator.excel_exporter import export_excel
+from report_generator.excel import export_excel
 from report_generator.github_client import GitHubClient
 from report_generator.pdf_exporter import export_pdf
 from report_generator.product_config import ProductConfig, load_products

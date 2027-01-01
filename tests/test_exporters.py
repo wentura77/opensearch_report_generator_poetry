@@ -4,7 +4,7 @@ import openpyxl
 import weasyprint
 
 import config
-from report_generator.excel_exporter import export_excel
+from report_generator.excel import export_excel
 from report_generator.models import (
     IssueItem,
     LineReport,

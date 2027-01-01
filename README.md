@@ -267,11 +267,15 @@ opensearch_report_generator_poetry/
 |   |-- github_client.py                # Клиент GitHub API: пагинация, ретраи, rate limit
 |   |-- translator.py                   # Потокобезопасный переводчик с кэшем
 |   |-- report_service.py               # Сбор данных и формирование отчёта
-|   |-- excel_exporter.py               # Экспорт в Excel
+|   |-- excel/                          # Пакет формирования Excel-отчёта
+|   |   |-- __init__.py                 # Публичный интерфейс: export_excel
+|   |   |-- report_style.py             # Загрузка стилей из report_style.yaml
+|   |   |-- report_texts.py             # Загрузка текстов из report_texts.yaml
+|   |   |-- styling.py                  # Стили openpyxl и оформление ячеек
+|   |   |-- sheets.py                   # Построение листов отчёта
+|   |   `-- workbook.py                 # Сборка и сохранение книги Excel
 |   |-- pdf_exporter.py                 # Экспорт в PDF
 |   |-- report_rules.py                 # Типизированная загрузка report_rules.yaml
-|   |-- report_style.py                 # Типизированная загрузка report_style.yaml
-|   |-- report_texts.py                 # Типизированная загрузка report_texts.yaml
 |   `-- yaml_config.py                  # YamlNode и общие помощники загрузки YAML
 |
 |-- tests/

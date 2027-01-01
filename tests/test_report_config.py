@@ -4,9 +4,9 @@ import pytest
 import yaml
 
 from report_generator.errors import ConfigError
+from report_generator.excel.report_style import load_report_style
+from report_generator.excel.report_texts import load_report_texts
 from report_generator.report_rules import load_report_rules
-from report_generator.report_style import load_report_style
-from report_generator.report_texts import load_report_texts
 
 
 def test_load_default_report_rules() -> None:
