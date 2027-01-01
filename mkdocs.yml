@@ -1,0 +1,59 @@
+site_name: Генератор отчётов по продуктам
+site_description: Документация CLI-генератора многопродуктовых отчётов по данным GitHub
+site_url: https://wentura77.github.io/opensearch_report_generator_poetry/
+repo_url: https://github.com/wentura77/opensearch_report_generator_poetry
+repo_name: wentura77/opensearch_report_generator_poetry
+edit_uri: edit/master/docs/
+
+docs_dir: docs
+
+theme:
+  name: material
+  language: ru
+  features:
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+  palette:
+    - scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Тёмная тема
+    - scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Светлая тема
+
+plugins:
+  - search:
+      lang: ru
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+
+nav:
+  - Главная: index.md
+  - Архитектура: architecture.md
+  - Конфигурация: configuration.md
+  - CLI: cli.md
+  - Бизнес-логика отчёта: report_logic.md
+  - Модели данных: data_models.md
+  - Excel: excel.md
+  - PDF и HTML: pdf_and_html.md
+  - Разработка: development.md
+  - Тестирование: testing.md
+  - Безопасность: security.md
+  - Эксплуатация: operations.md
+  - Changelog: CHANGELOG.md
+  - ADR:
+      - 0001 — YAML-конфигурация: adr/0001-yaml-configuration.md
+      - 0002 — Пакет Excel: adr/0002-excel-package.md
+      - 0003 — HTML-шаблон PDF: adr/0003-html-template-pdf.md
